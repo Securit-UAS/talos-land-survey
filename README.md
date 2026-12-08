@@ -1,6 +1,10 @@
 # TALOS Land Survey
 
-See the [V0.4.2 release and browser validation](qa/v0.4.2-browser-results.md) for the current editor, synthetic fixture and native GitHub Pages deployment. The notes below record the original V0.1 release.
+Open the [deployed app](https://securit-uas.github.io/talos-land-survey/) or follow the [operator training guide](training/README.md). Load imagery and map a survey, then open **Measurement Review** to organise the editable schedule and calculate totals.
+
+See the [V0.6.0 development and QA report](qa/2026-12-08-v0.6.0.md) for browser results and deployment verification.
+
+The [V0.4.2 validation report](qa/v0.4.2-browser-results.md) contains a reproducible synthetic BNG fixture. The notes below record the original V0.1 release.
 
 ## V0.1 archive
 

@@ -1,0 +1,32 @@
+# TALOS Land Survey operator training
+
+**TRAINING DATA — NOT FOR COMMERCIAL USE**
+
+Use the public Head Office demo from the application's welcome dialogue. These exercises use visual interpretation. The synthetic geometry exercise provides exact numerical checks.
+
+## Operator quick start
+
+1. Open TALOS Land Survey and choose **Load Demo Data**. Confirm the training banner and visible imagery.
+2. Expand **Advanced / survey QA** to review the map registration, source files and processing report. Record which control and registration files were supplied.
+3. Expand **Survey details and review**. Record operator, reviewer, boundary provenance and a limitation such as “training boundary interpreted from imagery”.
+4. Choose a classification to start drawing. Click the corners, close at the first vertex or choose **Finish drawing**. Use **Select / edit** to drag a corner.
+5. Use **Land reconciliation** to review the net operational area, exclusions, classified area, gaps and overlaps. Save your project locally.
+6. Use **Measurement Review** to edit the schedule, then return to the survey workspace to export the map, CSV and PDF.
+
+## Exercises and assessment
+
+| Exercise | Do this | Assess the result |
+|---|---|---|
+| Draw and classify | Draw a practice boundary around a manageable part of the image as **Total operational land**. Digitise a building footprint, a paved area and a line classified as **Fencing**. Add a custom point annotation. | Three areas, one line and one point appear. Area is in m², length in m, and the point has BNG easting and northing. |
+| Snapping and tracing | With Snap on, place a second feature near a corner, then onto the middle of an edge. Choose **Trace boundary** and click two points on the same ring. Repeat in reverse. Use Shift for the longer route. | The snap indicator identifies a vertex or edge. Traced paths follow the underlying boundary in the chosen direction. Check a shared join by zooming in. |
+| Reconcile land | Introduce a small overlap and a parcel outside the practice boundary. Add an exclusion. Select a suitable area classification and run **Fill remaining land**. | Overlap and outside land are flagged before and after fill. The gap becomes zero after fill. Inspect any disconnected fill regions and holes. |
+| Review and group | Select two areas in Measurement Review, assign a group name and edit each surface. Rename the group, collapse it, expand it and zoom to selection. Save, reopen against the same demo, and confirm the grouping. | The preview shows only selected visible geometry. Each polygon remains editable. Group sums can differ from unique operational area. |
+| Report | Export clean and annotated PNG, CSV and PDF. | Training notice appears on both maps and in the report. The annotated output has IDs, grid north and a scale. Match IDs to the schedule and check the report type, operator, reviewer and limitations. |
+
+Use the [synthetic BNG fixture and reference results](../qa/v0.4.2-browser-results.md) to assess measurements independently of interpretation. Its reference boundary is exactly 10,000 m². Before fill, the expected overlap is 100 m², the gap is 7,900 m² and 1,200 m² lies outside. The public imagery exercise has no fixed numerical pass mark. Compare the geometry with the intended features and check the units, reconciliation and metadata.
+
+A learner's completed demo project can be reused as an interpreted reference against the same source package. Keep the original imagery and optional companion files with it, since reopening checks their fingerprints. Dataset maintainers should see [the demo folder guide](../demo/README.md).
+
+## Head Office reference project
+
+Download [head-office-reference.talos.json](head-office-reference.talos.json). Load the Head Office demo, expand **Advanced / survey QA**, then open the file with **Reopen project**. The practice boundary is 1,210.13 m². The interpreted building footprint is 689.34 m² and the illustrative remaining area is 520.79 m², with a hole around the building. The last two features form the **Training coverage** group. The project is tied to the 6 November 2026 demo imagery and its matching TFW and processing report.

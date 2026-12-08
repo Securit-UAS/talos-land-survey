@@ -1,0 +1,131 @@
+{
+  "version": 3,
+  "fingerprint": "{\"tiff\":\"1279aac14f0bb204cbc854a52e133635be0494f414647906effdaaeff8b8fd6b\",\"tfw\":\"ef97dcdd2df31c11559931e40db9f6c50c92cc8f1f4988d6b46f2e5d1c3f438e\",\"pdf\":\"22250524a695a21a042171754786d96503f3ac3154213aff0312879075f49a5c\"}",
+  "meta": {
+    "x": 445651.5143179919,
+    "y": 356820.2431155084,
+    "dx": 0.03003762390906681,
+    "dy": -0.030037623909071286,
+    "w": 1930,
+    "h": 1806,
+    "file": "Smart3Dv2_ortho_export_TueDec08224256946777.tif"
+  },
+  "features": [
+    {
+      "type": "area",
+      "kind": "Total operational land",
+      "color": "#60a5fa",
+      "points": [
+        [
+          445653.4420096487,
+          356789.65511547355
+        ],
+        [
+          445670.4353430014,
+          356816.6483719146
+        ],
+        [
+          445704.4220097068,
+          356797.8903462522
+        ],
+        [
+          445691.2194968712,
+          356772.531064172
+        ]
+      ]
+    },
+    {
+      "type": "area",
+      "kind": "Building footprint",
+      "color": "#94a3b8",
+      "points": [
+        [
+          445658.08249683346,
+          356795.3413462493
+        ],
+        [
+          445668.99744556384,
+          356810.7007052411
+        ],
+        [
+          445700.5004712408,
+          356792.596269323
+        ],
+        [
+          445689.9123173826,
+          356776.84475648456
+        ]
+      ],
+      "reviewGroup": "4267e1db-c4cb-4348-bddc-8d8bee10500d",
+      "reviewGroupName": "Training coverage"
+    },
+    {
+      "type": "area",
+      "kind": "Remaining training land",
+      "name": "Remaining training land — remaining 1",
+      "color": "#d8b4fe",
+      "points": [
+        [
+          445653.4420096487,
+          356789.65511547355
+        ],
+        [
+          445691.2194968712,
+          356772.531064172
+        ],
+        [
+          445704.4220097068,
+          356797.8903462522
+        ],
+        [
+          445670.4353430014,
+          356816.6483719146
+        ]
+      ],
+      "holes": [
+        [
+          [
+            445658.08249683346,
+            356795.3413462493
+          ],
+          [
+            445668.99744556384,
+            356810.7007052411
+          ],
+          [
+            445700.5004712408,
+            356792.596269323
+          ],
+          [
+            445689.9123173826,
+            356776.84475648456
+          ]
+        ]
+      ],
+      "reviewGroup": "4267e1db-c4cb-4348-bddc-8d8bee10500d",
+      "reviewGroupName": "Training coverage"
+    }
+  ],
+  "gcps": [],
+  "hiddenKinds": [],
+  "site": "TALOS Training — Head Office",
+  "operator": "",
+  "date": "2026-11-06",
+  "details": {
+    "imagerySource": "Smart3Dv2_ortho_export_TueDec08224256946777.tif",
+    "captureDate": "2026-11-06",
+    "resolution": "3.00 cm/px",
+    "positionalAccuracy": "",
+    "boundarySource": "Practice boundary interpreted from public demo imagery.",
+    "reviewer": "",
+    "reviewDate": "",
+    "reviewStatus": "Draft",
+    "limitations": "Training reference exercise. Boundary and building outline are approximate visual interpretations for workflow practice.",
+    "type": "training"
+  },
+  "view": {
+    "scale": 0.45957918050941304,
+    "ox": 70.50609080841639,
+    "oy": 0
+  }
+}

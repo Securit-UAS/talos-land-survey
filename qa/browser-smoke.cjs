@@ -21,6 +21,7 @@ async function run() {
     const errors = [];
     context.on('page',p=>p.on('pageerror',e=>errors.push(e.message)));
     page.on('pageerror',e=>errors.push(e.message));
+    page.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text());});
     const button = (name, scope=page) => scope.getByRole('button',{name,exact:true});
     const review = page.locator('#measurement-review');
     const status = page.locator('#status');
@@ -67,11 +68,25 @@ async function run() {
       if(close)await clickPoint(x1,y1);
       else await button('Finish drawing').click();
     }
+    await button('Classification').click();
+    await page.getByPlaceholder('Search classifications…').fill('nonsense text');
+    await page.getByText('No matching classifications.',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#classification-menu').isVisible(),false);
+    await button('Classification').click();
+    await page.locator('header h1').click();
+    assert.equal(await page.locator('#classification-menu').isVisible(),false);
     await rectangle('Total operational land',40,40,140,140,true);
     assert.match(await rows.first().innerText(),/10000\.00 m²/);
     await classify('General distance');
     assert.equal(await page.locator('#mode').inputValue(),'line');
-    for(const p of [[41,41],[139,41]])await clickPoint(...p);
+    await clickPoint(41,41);
+    reply=false;
+    await classify('Hardstanding');
+    assert.equal(await page.locator('#mode').inputValue(),'line');
+    await page.keyboard.press('Escape');
+    reply=true;
+    await clickPoint(139,41);
     await button('Finish drawing').click();
     assert.match(await rows.nth(1).innerText(),/100\.00 m/);
     await classify('General distance');
@@ -111,6 +126,10 @@ async function run() {
     await button('Hide feature').click();
     await page.getByText('Survey details and review',{exact:true}).click();
     await page.getByLabel('Boundary provenance',{exact:true}).fill('Synthetic coordinates');
+    const bounds=await page.locator('#map').boundingBox();
+    await page.mouse.move(bounds.x+bounds.width*.55,bounds.y+bounds.height*.5);
+    await page.mouse.wheel(0,-160);
+    const viewBeforeReview=JSON.parse(await saveDownload('Save project')).view;
     await button('Measurement Review').click();
     assert.equal(await page.locator('main').isVisible(),false);
     assert.equal(await review.getByLabel('Classification for F004',{exact:true}).isEnabled(),false);
@@ -131,12 +150,18 @@ async function run() {
     await review.getByLabel('Surface material for F005',{exact:true}).selectOption('Asphalt / tarmac');
     await review.getByLabel('Bulk classification',{exact:true}).selectOption('Hardstanding');
     assert.match(await review.getByRole('row').filter({has:page.getByRole('cell',{name:'Hardstanding',exact:true})}).last().innerText(), /1780\.00 m²/);
+    await review.getByLabel('Filter by classification',{exact:true}).selectOption('Hardstanding');
+    await button('Clear selection',review).click();
+    await button('Select filtered classification',review).click();
+    assert.equal(await review.getByLabel('Select F005',{exact:true}).isChecked(),true);
+    await review.getByLabel('Filter by classification',{exact:true}).selectOption('');
     await button('Zoom to selected geometry',review).click();
     await button('Undo',review).click();
     await button('Redo',review).click();
     await button('Survey Workspace').click();
     const saved=await saveDownload('Save project');
     const project=JSON.parse(saved);
+    assert.deepEqual(project.view,viewBeforeReview);
     assert.equal(project.details.boundarySource,'Synthetic coordinates');
     assert.equal(project.features[3].locked,true);
     assert.ok(project.features.some(f=>f.holes?.length));
@@ -154,6 +179,16 @@ async function run() {
     const csv=(await saveDownload('CSV schedule')).toString();
     assert.match(csv,/Measured parcels/);
     assert.match(csv,/Asphalt \/ tarmac/);
+    await button('Fit map').click();
+    await rectangle('Excluded land',103,73,113,83);
+    await find(recon,/Excluded within operational land: (?!0\.00)/);
+    await button('Undo',page.locator('#mapTools')).click();
+    await classify('Custom');
+    await page.locator('#custom').fill('QA observation');
+    await button('Point',page.locator('#mapTools')).click();
+    await clickPoint(60,60);
+    assert.match(await rows.last().innerText(),/QA observation.*450060\.000, 350060\.000/s);
+    await button('Undo',page.locator('#mapTools')).click();
     const annotated=await saveDownload('Annotated PNG'), clean=await saveDownload('Clean PNG');
     assert.equal(annotated.subarray(1,4).toString(),'PNG');
     assert.equal(clean.subarray(1,4).toString(),'PNG');
@@ -166,19 +201,35 @@ async function run() {
     assert.match(await report.locator('body').innerText(),/Measured parcels/);
     const pdf=await report.pdf({preferCSSPageSize:true});
     assert.match(pdf.subarray(0,8).toString(),/^%PDF/);
+    const loadTest=JSON.parse(saved);
+    loadTest.site='Synthetic schedule load test';
+    loadTest.features=[project.features[0],...Array.from({length:250},(_,i)=>{
+      const x=450040+(i%25)*4, y=350040+Math.floor(i/25)*4;
+      return {type:'area',kind:'Hardstanding',color:'#eab308',points:[[x,y],[x+2,y],[x+2,y+2],[x,y+2]]};
+    })];
+    const loadPath=path.join(work,'load.talos.json');
+    await fs.writeFile(loadPath,JSON.stringify(loadTest));
+    const loadStart=Date.now();
+    await page.locator('#project').setInputFiles(loadPath);
+    await page.waitForFunction(()=>document.querySelectorAll('#rows tr').length===251);
+    await find(recon,/Unique classified: 1000\.00/);
+    await button('Measurement Review').click();
+    await review.getByLabel('Name for F251',{exact:true}).waitFor();
+    console.log('Loaded and opened review for 251 synthetic features in '+(Date.now()-loadStart)+' ms.');
     console.log('PASS synthetic: registration, actual map clicks, first-vertex closure, vertex and edge snap, both trace directions, double-click, reconciliation, holes and disjoint fill, history, review locks, group editing, metadata, project reopen, CSV, PNG and PDF.');
 
     const demo=await context.newPage();
     demo.on('pageerror',e=>errors.push(e.message));
+    demo.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text());});
     await demo.setViewportSize({width:1280,height:800});
     await demo.goto(url);
     await button('Load Demo Data',demo).click();
     await demo.locator('dialog').waitFor({state:'hidden',timeout:25000});
     assert.match(await demo.locator('#ready').innerText(),/TRAINING DATA/);
     assert.match(await demo.locator('#packageSummary').textContent(),/capture: Nov 06, 2026|capture: \w+ \d+, \d{4}/);
-    const bounds=await demo.locator('#map').boundingBox();
+    const demoBounds=await demo.locator('#map').boundingBox();
     await button('Draw area',demo).click();
-    for(const [x,y] of [[.43,.42],[.59,.42],[.59,.65],[.43,.65]])await demo.mouse.click(bounds.x+bounds.width*x,bounds.y+bounds.height*y);
+    for(const [x,y] of [[.43,.42],[.59,.42],[.59,.65],[.43,.65]])await demo.mouse.click(demoBounds.x+demoBounds.width*x,demoBounds.y+demoBounds.height*y);
     await button('Finish drawing',demo).click();
     assert.equal(await demo.locator('#rows tr').count(),1);
     await button('Hide sidebar',demo).click();
@@ -192,6 +243,19 @@ async function run() {
     const demoReport=await demoEvent;
     await demoReport.getByText('TRAINING DATA — NOT FOR COMMERCIAL USE',{exact:true}).first().waitFor();
     assert.match((await demoReport.pdf({preferCSSPageSize:true})).subarray(0,8).toString(),/^%PDF/);
+    const listing=url=>url.hostname==='api.github.com'&&url.pathname.endsWith('/contents/demo');
+    await demo.route(listing, async route=>{
+      const entries=process.env.TALOS_DEMO_LISTING
+        ? JSON.parse(await fs.readFile(process.env.TALOS_DEMO_LISTING,'utf8'))
+        : await (await route.fetch()).json();
+      await route.fulfill({json:entries.filter(entry=>!/\.(tfw|csv)$/i.test(entry.name)),
+        headers:{'Access-Control-Allow-Origin':'*'}});
+    });
+    await demo.reload();
+    await button('Load Demo Data',demo).click();
+    await demo.locator('dialog').waitFor({state:'hidden',timeout:25000});
+    assert.match(await demo.locator('#packageSummary').textContent(),/tfw: Not supplied/);
+    assert.match(await demo.locator('#packageSummary').textContent(),/control: No control supplied/);
     assert.deepEqual(errors,[]);
     console.log('PASS demo: original file discovery and report parse, training marking, drawing, sidebar, selection/preview, print output, no uncaught page errors at 1440×900 and 1280×800.');
   } finally {
