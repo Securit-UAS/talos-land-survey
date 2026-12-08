@@ -1024,8 +1024,81 @@ const guidedReadiness=readiness;readiness=function(){guidedReadiness();if(guided
 reviewNav.addEventListener('click',()=>{if(guided){guidedStep=review.hidden?2:3;refreshGuided()}});
 const guidedReport=btn(reviewTools,'Generate report',()=>goGuided(4));guidedReport.className='guided-review-report';
 guidedStyle.textContent+='body:not(.guided) .guided-review-report{display:none}';
+
+/* V0.7.1 visual guided workspace; no changes to survey calculations. */
+const visualIcons={
+ folder:'M3 7h7l2 2h9v11H3z M3 7V4h7l2 3',
+ boundary:'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5',
+ area:'M4 5h15l2 12-12 4-6-8z',
+ review:'M5 4h14v17H5z M8 9l2 2 5-5 M8 15h8',
+ report:'M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 16h8',
+ move:'M12 2v20 M2 12h20 M9 5l3-3 3 3 M9 19l3 3 3-3 M5 9l-3 3 3 3 M19 9l3 3-3 3',
+ line:'M4 20L20 4 M4 16v4h4 M16 4h4v4',
+ select:'M5 3l14 11-7 1-3 6z',
+ undo:'M9 5L3 11l6 6 M3 11h12a5 5 0 0 1 5 5',
+ redo:'M15 5l6 6-6 6 M21 11H9a5 5 0 0 0-5 5',
+ check:'M4 12l5 5L20 6',
+ fit:'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M9 9h6v6H9z',
+ trace:'M3 18L9 6l6 8 6-10 M3 18h18',
+ save:'M4 3h14l3 3v15H3V3z M7 3v7h10V3 M7 21v-7h10v7',
+ group:'M3 4h8v8H3z M13 12h8v8h-8z M13 4h8v6 M3 14v6h8',
+ ungroup:'M3 3h7v7H3z M14 14h7v7h-7z M14 3h7v7 M3 14v7h7',
+ close:'M5 5l14 14 M19 5L5 19',
+ filter:'M3 4h18l-7 8v7l-4 2v-9z',
+ zoom:'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14 M15 15l6 6 M7 10h6 M10 7v6',
+ arrow:'M4 12h16 M14 6l6 6-6 6'
+};
+function visualIcon(key){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.classList.add('guided-icon');p.setAttribute('d',visualIcons[key]||visualIcons.arrow);p.setAttribute('fill','none');p.setAttribute('stroke','currentColor');p.setAttribute('stroke-width','1.8');p.setAttribute('stroke-linecap','round');p.setAttribute('stroke-linejoin','round');svg.append(p);return svg}
+function decorateVisual(button,key){if(!button.querySelector('.guided-icon'))button.prepend(visualIcon(key));button.classList.add('visual-action')}
+const visualKeys={'Move map':'move','Draw area':'area','Measure line':'line','Select / edit':'select','Undo':'undo','Redo':'redo','Finish drawing':'check','Fit map':'fit','Trace boundary':'trace','Open survey / demo':'folder','Draw operational boundary':'boundary','Continue to boundary':'arrow','Continue to measurements':'arrow','Fill remaining land':'area','Review measurements':'review','Generate PDF report':'report','Generate report':'report','Export CSV':'report','Export annotated map':'report','Back to review':'review','Cancel drawing':'close','Save project':'save','Group selected':'group','Ungroup selected':'ungroup','Select all':'check','Clear selection':'close','Select filtered rows':'filter','Select filtered classification':'filter','Zoom to selected geometry':'zoom','Fit preview':'fit'};
+guidedStyle.textContent+=`
+body.guided #guidedSteps button{display:flex;align-items:center;justify-content:center;gap:9px;min-height:52px;border-radius:9px;font-weight:600;background:#13243a;color:#b7c9df}
+body.guided #guidedSteps button[aria-current=step]{background:#245e99;color:white;border-color:#519df1}
+body.guided #guidedSteps button[data-complete=true]:not([aria-current]) .guided-icon{color:#4ade80}
+body.guided .guided-icon{width:21px;height:21px;flex:none;vertical-align:middle;color:#519df1}
+body:not(.guided) .guided-icon{display:none}
+body.guided .visual-action{display:inline-flex;align-items:center;gap:8px}
+body.guided #guidedSteps button[aria-current] .guided-icon,body.guided #mapTools button.active .guided-icon{color:inherit}
+body.guided #guidedPanel{padding:4px 0}
+body.guided #guidedPanel h2{font-size:23px;letter-spacing:-.5px}
+body.guided #guidedPanel button{padding:12px;border-radius:8px}
+body.guided #guidedPanel button[data-primary=true]{background:#245e99;border-color:#519df1}
+body.guided #guidedPanel button[data-primary=true] .guided-icon{color:white}
+body.guided #guidedPanel button[data-danger=true] .guided-icon{color:#fb7185}
+body.guided #guidedPanel p{font-size:13px}
+body.guided #mapTools button.guided-tool{padding:9px;border-radius:8px}
+body.guided #mapTools button.guided-tool .guided-icon{width:18px;height:18px}
+body.guided #guidedStatusVisual{border-top:1px solid #2b405b;padding-top:12px;white-space:pre-line}
+body.guided #measurement-review .review-panel{border-radius:12px}
+body.guided #measurement-review .review-panel button{border-radius:7px}
+body.guided #measurement-review .review-panel button[data-group=true]{border-color:#519df1;background:#203d5d}
+body.guided #measurement-review .review-panel button[data-extra=true]{display:none}
+body.guided #measurement-review .review-panel.show-extra button[data-extra=true]{display:inline-flex}
+body.guided #measurement-review .review-panel .guided-extra-toggle{display:inline-flex}
+body:not(.guided) .guided-extra-toggle{display:none!important}
+@media(max-width:760px){body.guided #guidedSteps button{min-width:90px;font-size:12px;gap:5px}body.guided #guidedSteps .guided-icon{width:17px;height:17px}}
+`;
+guidedStatus.id='guidedStatusVisual';
+stepButtons.forEach((b,i)=>decorateVisual(b,['folder','boundary','area','review','report'][i]));
+const extraReview=btn(reviewTools,'More review tools',()=>{const on=reviewTools.classList.toggle('show-extra');extraReview.textContent=on?'Fewer review tools':'More review tools';extraReview.setAttribute('aria-expanded',String(on));decorateVisual(extraReview,'filter')});
+extraReview.className='guided-extra-toggle';extraReview.setAttribute('aria-expanded','false');decorateVisual(extraReview,'filter');
+const visualRefresh=refreshGuided;
+refreshGuided=function(){
+ visualRefresh();
+ if(!guided)return;
+ stepButtons.forEach((b,i)=>{b.dataset.complete=String(i===0?!!meta:i===1?features.some(f=>f.type==='area'&&['Total operational land','Operational / occupied land','Site boundary','Total site extent'].includes(f.kind)):false)});
+ for(const b of [...tools.querySelectorAll('button'),...guidedActions.querySelectorAll('button'),...reviewTools.querySelectorAll('button')]){
+  const label=b.textContent.trim();if(visualKeys[label])decorateVisual(b,visualKeys[label]);
+  if(['Continue to boundary','Continue to measurements','Review measurements','Generate PDF report','Generate report'].includes(label))b.dataset.primary='true';
+  if(label==='Cancel drawing')b.dataset.danger='true';
+  if(['Group selected','Ungroup selected'].includes(label))b.dataset.group='true';
+  if(['Select filtered classification','Select filtered rows','Fit preview','Undo','Redo'].includes(label)&&reviewTools.contains(b))b.dataset.extra='true';
+ }
+ if(meta&&!qa.conflict)guidedStatus.textContent=features.length+' measured features\\n'+[...reconciliation.querySelectorAll('p')].map(p=>p.textContent).join('\\n');
+ reviewNav.textContent=review.hidden?'Review & Group':'Survey Workspace';
+};
 setGuided(guided);
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.7.0';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.7.1';
 setSurveyDetails();
 savedState = projectState();
 schedule();
