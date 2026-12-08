@@ -1,0 +1,6 @@
+*.tif
+*.tiff
+*.tfw
+*.csv
+*project*.json
+node_modules/
