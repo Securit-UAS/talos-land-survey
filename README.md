@@ -1,4 +1,8 @@
-# TALOS Land Survey V0.1
+# TALOS Land Survey
+
+See the [V0.4.2 release and browser validation](qa/v0.4.2-browser-results.md) for the current editor, synthetic fixture and native GitHub Pages deployment. The notes below record the original V0.1 release.
+
+## V0.1 archive
 
 Browser-only survey measurement workspace. Design reference: WestMidlandsInterchange/planner/v2.css and v2.js (navy/cyan TALOS palette, canvas navigation and editable objects). No confidential imagery or RTK data is included.
 
@@ -31,3 +35,4 @@ Deployment run: https://github.com/Securit-UAS/talos-land-survey/actions/runs/48
 GitHub Pages configuration failed: `Create Pages site failed: Resource not accessible by integration`. Repository owner action required: Settings → Pages → Build and deployment → Source → GitHub Actions. Then rerun the workflow. Expected application URL (not yet verified live): https://securit-uas.github.io/talos-land-survey/
 
 Estate Manager main now includes the application link under Aerial Intelligence. Until Pages is enabled and the workflow succeeds, the link will not open a deployed application. Browser and dataset end-to-end checks remain outstanding because the connected computer became unavailable.
+
