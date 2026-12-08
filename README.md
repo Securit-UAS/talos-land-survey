@@ -22,3 +22,12 @@ Browser-only survey measurement workspace. Design reference: WestMidlandsInterch
 
 ## Validation status
 Source review completed for BNG pixel-centre TFW offset, shifted-origin shoelace area calculation, Euclidean line lengths, project geometry validation and safe text rendering. No confidential fixtures were used. The connected computer became unavailable during implementation; browser/runtime and real-file end-to-end testing could not be completed in this session. GitHub deployment checks are recorded separately in the delivery response. V0.1 should be treated as an evaluation build pending those checks.
+
+## Deployment check — 8 December 2026
+Commit 850be5382a0d28b9ac81d67891adfe61cbdcd13e: GitHub Actions ran `node tests.cjs` successfully, covering syntax, BNG polygon area (both winding directions), multi-segment length, quoted CSV/CRLF parsing, invalid coordinates, the TFW centre offset source check and absence of application upload APIs. These checks do not replace browser or real-file testing.
+
+Deployment run: https://github.com/Securit-UAS/talos-land-survey/actions/runs/48107337813
+
+GitHub Pages configuration failed: `Create Pages site failed: Resource not accessible by integration`. Repository owner action required: Settings → Pages → Build and deployment → Source → GitHub Actions. Then rerun the workflow. Expected application URL (not yet verified live): https://securit-uas.github.io/talos-land-survey/
+
+Estate Manager main now includes the application link under Aerial Intelligence. Until Pages is enabled and the workflow succeeds, the link will not open a deployed application. Browser and dataset end-to-end checks remain outstanding because the connected computer became unavailable.
