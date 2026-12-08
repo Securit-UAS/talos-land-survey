@@ -949,7 +949,83 @@ $('report').onclick = () => {
   print.focus();
 };
 
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.6.0';
+
+/* V0.7 guided interface: presentation only, shared survey state. */
+const guidedStyle=el('style','',document.head);
+guidedStyle.textContent=`
+#guidedBar{padding:10px 24px;background:#0b1b2d;border-bottom:1px solid #2b405b}
+#guidedBar[hidden],#guidedPanel[hidden]{display:none!important}
+#guidedSteps{display:flex;gap:6px;flex-wrap:wrap}
+#guidedSteps button{flex:1;text-align:left;min-width:120px}
+#guidedSteps button[aria-current=step]{background:#519df1;color:#091320}
+#guidedPanel h2{font-size:20px;margin:10px 0}
+#guidedPanel p{line-height:1.5;color:#c6d7eb}
+#guidedPanel button{margin:4px 0;width:100%;text-align:left}
+body.guided aside > :not(#guidedPanel):not(.guided-visible){display:none!important}
+body.guided #mapTools button:not(.guided-tool){display:none!important}
+body.guided #schedule{display:none!important}
+body.guided main{grid-template-columns:270px minmax(0,1fr)}
+body.guided main.wide{grid-template-columns:minmax(0,1fr)}
+body.guided #stage{min-height:65vh}
+body.guided #ready{position:static!important;float:none;display:inline-block;margin:4px;max-width:100%}
+body.guided #mapReadout{font-size:11px}
+@media(max-width:760px){body.guided main{grid-template-columns:1fr}body.guided #stage{min-height:55vh}#guidedBar{padding:8px}}
+`;
+const guidedBar=el('nav','');guidedBar.id='guidedBar';document.querySelector('header').after(guidedBar);
+const guidedSteps=el('div','',guidedBar);guidedSteps.id='guidedSteps';
+const guidedPanel=el('section','',aside);guidedPanel.id='guidedPanel';aside.prepend(guidedPanel);
+const modeSwitch=btn(document.querySelector('header'),'Advanced Mode',()=>setGuided(!guided));
+let guided=true, guidedStep=0;
+try{guided=localStorage.getItem('talos-interface')!=='advanced'}catch(e){}
+const stepNames=['Load survey','Define boundary','Measure land','Review measurements','Generate report'];
+const stepButtons=stepNames.map((name,i)=>btn(guidedSteps,(i+1)+'. '+name,()=>goGuided(i)));
+const guidedTitle=el('h2','',guidedPanel),guidedHint=el('p','',guidedPanel),guidedActions=el('div','',guidedPanel),guidedStatus=el('p','',guidedPanel);
+function goGuided(i){
+ if(i>0&&!meta){open.click();return}
+ if(draft.length&&i!==guidedStep){alert('Finish or cancel your current drawing first.');return}
+ if(i===3){if(review.hidden)toggleReview(true);if(review.hidden)return}
+ else if(!review.hidden)toggleReview(false);
+ guidedStep=i;
+ if(i===1&&!qa.conflict){classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')}
+ refreshGuided();
+}
+function setGuided(on){
+ guided=on;document.body.classList.toggle('guided',on);guidedBar.hidden=!on;guidedPanel.hidden=!on;
+ modeSwitch.textContent=on?'Advanced Mode':'Standard Mode';
+ if(on&&!snapping){snapping=true;snapButton.textContent='Snap: on';draw()}
+ if(on){guidedStep=!review.hidden?3:meta?2:0;document.querySelector('main').classList.remove('wide');sidebarToggle.textContent='Hide sidebar';sidebarToggle.setAttribute('aria-expanded','true')}
+ try{localStorage.setItem('talos-interface',on?'standard':'advanced')}catch(e){}
+ refreshGuided();requestAnimationFrame(resize);
+}
+function refreshGuided(){
+ if(!guided)return;
+ for(const node of aside.children)node.classList.remove('guided-visible');
+ const reveal=node=>{while(node&&node.parentElement!==aside)node=node.parentElement;if(node)node.classList.add('guided-visible')};
+ if(guidedStep===0){for(const id of ['site','operator','date','tiff','project'])reveal($(id));reveal(surveyDetails)}
+ if(guidedStep===2){reveal(picker);if(classSelect.value==='Custom')reveal($('custom'));if(selected>=0)reveal(properties)}
+ if(guidedStep===4){reveal(surveyDetails);for(const id of ['site','operator','date'])reveal($(id))}
+ guidedTitle.textContent=stepNames[guidedStep];
+ guidedHint.textContent=['Open a survey folder or practise with the demo dataset.','Draw around the operational land. Click the starting corner to close the boundary.','Choose a classification, then click around each area. Snap is enabled automatically.','Select measurements to inspect, classify or group them.','Check the site details and review status before exporting.'][guidedStep];
+ guidedActions.replaceChildren();
+ const action=(label,fn)=>btn(guidedActions,label,fn);
+ if(guidedStep===0){action('Open survey / demo',()=>open.click());action('Continue to boundary',()=>goGuided(1))}
+ if(guidedStep===1){action('Draw operational boundary',()=>{if(draft.length)return alert('Finish or cancel your drawing first.');classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')});action('Continue to measurements',()=>goGuided(2))}
+ if(guidedStep===2){action('Fill remaining land',fillRemaining);action('Review measurements',()=>goGuided(3))}
+ if(guidedStep===4){action('Generate PDF report',()=>$('report').click());action('Export CSV',()=>$('export').click());action('Export annotated map',()=>$('png').click());action('Back to review',()=>goGuided(3))}
+ if(guidedStep===1||guidedStep===2)action('Cancel drawing',()=>$('cancel').click());
+ if(meta)action('Save project',()=>$('save').click());
+ guidedStatus.textContent=!meta?'No imagery loaded.':qa.conflict?'Alignment conflict — resolve in Advanced Mode.':features.length+' measured features. '+[...reconciliation.querySelectorAll('p')].map(p=>p.textContent).join(' · ');
+ for(let i=0;i<stepButtons.length;i++){stepButtons[i].disabled=i>0&&!meta; if(i===guidedStep)stepButtons[i].setAttribute('aria-current','step');else stepButtons[i].removeAttribute('aria-current')}
+ for(const b of tools.querySelectorAll('button'))b.classList.toggle('guided-tool',['Move map','Draw area','Measure line','Select / edit','Undo','Redo','Finish drawing','Fit map','Trace boundary'].includes(b.textContent));
+}
+const guidedSchedule=schedule;schedule=function(){guidedSchedule();refreshGuided()};
+const guidedProps=props;props=function(){guidedProps();refreshGuided()};
+const guidedReadiness=readiness;readiness=function(){guidedReadiness();if(guided&&meta&&guidedStep===0)guidedStep=1;refreshGuided()};
+reviewNav.addEventListener('click',()=>{if(guided){guidedStep=review.hidden?2:3;refreshGuided()}});
+const guidedReport=btn(reviewTools,'Generate report',()=>goGuided(4));guidedReport.className='guided-review-report';
+guidedStyle.textContent+='body:not(.guided) .guided-review-report{display:none}';
+setGuided(guided);
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.7.0';
 setSurveyDetails();
 savedState = projectState();
 schedule();
