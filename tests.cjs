@@ -14,3 +14,38 @@ const rows=context.parseCSV('Name,Easting,Northing\r\n"Control, 1",400000,300000
 assert.equal(rows[1][0],'Control, 1');assert.equal(rows[2][0],'Point "B"');
 assert(enh.includes('x:a[4]-a[0]/2,y:a[5]-a[3]/2'));assert(!/\bfetch\s*\(|XMLHttpRequest|sendBeacon/.test(script+enh));
 console.log('PASS: JS syntax; BNG area/length; CSV quotes/CRLF; coordinate validation; TFW centre offset; no upload APIs');
+
+const production=fs.readFileSync('survey-production.js','utf8');
+vm.runInContext(production,context);
+const saved=context.normalizeSurveyDetails({type:'aerial',reviewStatus:'Reviewed',reviewer:'Reviewer'});
+assert.equal(saved.type,'aerial');
+assert.equal(saved.reviewer,'Reviewer');
+assert.equal(context.normalizeSurveyDetails({type:'aerial'},true).type,'training');
+assert.equal(context.normalizeSurveyDetails(null).reviewStatus,'Draft');
+assert.equal(context.scheduleCsv([['=1+1','Quoted "name"',12.5],['  @SUM(1)',0,'Normal']]),
+  '"\'=1+1","Quoted ""name""","12.5"\r\n"\'  @SUM(1)","0","Normal"');
+const members=[{...area,kind:'Park'},{...area,kind:'Park'},{type:'line',kind:'Hedge',points:[[0,0],[0,4]]},{type:'point',points:[[0,0]]}];
+const quantities=context.groupMeasurements(members,context.measure);
+assert.equal(quantities.area,10000);
+assert.equal(quantities.line,4);
+assert.equal(quantities.points,1);
+const totals=context.classifyMeasurements(members.slice(0,3),context.measure,{
+  eligible:()=>true,polygon:f=>f.points,
+  clipper:{union:(...polys)=>{assert.equal(polys.length,2);return polys[0]},intersection:(union,extent)=>extent},
+  area:polygon=>context.measure({type:'area',points:polygon}),
+  extent:[[400000,300000],[400060,300000],[400060,300050],[400000,300050]]
+});
+assert.equal(totals[0].kind,'Hedge');
+assert.equal(totals[0].unique,null);
+assert.equal(totals[1].area,10000);
+assert.equal(totals[1].unique,3000);
+for(const source of fs.readFileSync('index.html','utf8').matchAll(/<(?:script src|link rel="stylesheet" href)="([^"]+)"/g)) {
+  if(!source[1].startsWith('https://'))assert(fs.existsSync(source[1].split('?')[0]),'Missing '+source[1]);
+}
+console.log('PASS: survey metadata defaults and training status; CSV structure and formula escaping; mixed quantities; union/clip aggregation contract; local asset references');
+assert.equal(context.isSimpleRing(area.points),true);
+assert.equal(context.isSimpleRing([...area.points,area.points[0]]),true);
+assert.equal(context.isSimpleRing([[0,0],[5,5],[2,5],[5,0]]),false);
+assert.equal(context.isSimpleRing([[0,0],[5,0],[2,0],[5,5],[0,5]]),false);
+assert.equal(context.isSimpleRing([[0,0],[5,0],[5,5],[0,5],[5,0]]),false);
+console.log('PASS: simple-ring validation rejects crossings, backtracking and repeated vertices');
