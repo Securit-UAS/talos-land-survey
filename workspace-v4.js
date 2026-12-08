@@ -125,7 +125,7 @@ function snapTarget(p,exclude){
   return vertexHit||edgeHit;
 }
 const snapButton=btn(tools,'Snap: on',()=>{snapping=!snapping;snapButton.textContent='Snap: '+(snapping?'on':'off');hover=null;draw()});
-btn(tools,'Hide sidebar',()=>document.querySelector('main').classList.toggle('wide'));
+const sidebarToggle=btn(tools,'Hide sidebar',()=>{const hidden=document.querySelector('main').classList.toggle('wide');sidebarToggle.textContent=hidden?'Show sidebar':'Hide sidebar';sidebarToggle.setAttribute('aria-expanded',String(!hidden));});sidebarToggle.setAttribute('aria-expanded','true');
 const boundaryKinds=new Set(['Total site extent','Total operational land','Operational / occupied land','Site boundary','Client-supplied ownership boundary']);
 const reconciliation=el('section','',aside);aside.insertBefore(reconciliation,advanced);
 const gridMeasure=measure;
