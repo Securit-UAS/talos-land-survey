@@ -1191,6 +1191,18 @@ body.guided #advancedVerification{display:none}
 #verification-wizard [aria-pressed="true"]{background:#2367a4;border-color:#73eaff}
 #verification-wizard label:has(input[type=checkbox]){display:inline-flex;align-items:center;gap:8px}
 #verification-wizard button[data-next]{background:#2367a4;border-color:#73eaff;font-weight:700}
+#verification-wizard .alignment-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#verification-wizard .alignment-card{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;min-height:58px;margin:0;padding:8px;border:1px solid var(--assessment);border-radius:8px;background:color-mix(in srgb,var(--assessment) 10%,#091320);color:#fff;box-shadow:0 0 8px color-mix(in srgb,var(--assessment) 25%,transparent);font-size:clamp(13px,2.1vw,18px);font-weight:700}
+#verification-wizard .alignment-card:hover,#verification-wizard .alignment-card[aria-pressed="true"]{background:color-mix(in srgb,var(--assessment) 28%,#091320);box-shadow:0 0 13px color-mix(in srgb,var(--assessment) 60%,transparent)}
+#verification-wizard .alignment-card[aria-pressed="true"]{outline:2px solid var(--assessment);outline-offset:2px}
+#verification-wizard .alignment-card svg,#verification-wizard .selection-tick{color:var(--assessment)}
+#verification-wizard .selection-tick{visibility:hidden}
+#verification-wizard [aria-pressed="true"] .selection-tick{visibility:visible}
+#verification-wizard .verification-steps{display:flex;flex-wrap:wrap;gap:8px 30px;padding-left:24px;font-size:14px}
+#verification-wizard .verification-tools,#verification-wizard .verification-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#verification-wizard .verification-actions{justify-content:space-between;border-top:1px solid #29415d;padding-top:8px}
+#verification-wizard .verification-tools input[type=checkbox],#verification-wizard .verification-actions input[type=checkbox]{width:auto;margin:0;flex:none}
+#verification-wizard button[data-next]{padding:12px 20px}
 `;
 function openVerification(){
  return openVerificationWizard();
@@ -1262,17 +1274,34 @@ function openVerificationWizard(){
   progress.setAttribute('aria-label','Confirmed or skipped markers');
   if(prior)el('p','Previously recorded: '+prior.status,body);
   const controls=el('div','',body);
+  controls.className='alignment-cards';
   const choices=[['Aligned','Visually aligned'],['Discrepancy','Discrepancy observed'],['Not Visible','Target not identifiable']];
   let status=prior?.status||'';
-  const statusButtons=choices.map(([label,value])=>btn(controls,label,()=>{status=value;edit();updateStatus()}));
-  function updateStatus(){statusButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(choices[i][1]===status)))}
-  updateStatus();
+  const iconPaths=['M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM7 12l3 3 7-7','M12 3 2 21h20L12 3Zm0 6v5m0 3v1','M3 3l18 18M2 12s3-6 10-6c5 0 8 3 10 6a16 16 0 0 1-3 3M15 17c-5 2-10-1-13-5'];
+  const statusButtons=choices.map(([label,value],i)=>{
+   const button=btn(controls,'',()=>{status=value;edit();updateStatus();paint()});
+   button.className='alignment-card';
+   button.style.setProperty('--assessment',['#58e49c','#ffc766','#ff838c'][i]);
+   const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+   for(const [key,val] of Object.entries({viewBox:'0 0 24 24',width:'24',height:'24','aria-hidden':'true',fill:'none',stroke:'currentColor','stroke-width':'2'}))icon.setAttribute(key,val);
+   const path=document.createElementNS(icon.namespaceURI,'path');path.setAttribute('d',iconPaths[i]);icon.append(path);
+   button.append(icon);el('span',label,button);
+   const tick=el('span','✓',button);tick.className='selection-tick';tick.setAttribute('aria-hidden','true');
+   return button;
+  });
+  const observationInput=labelled(body,'Observation (optional)');observationInput.oninput=edit;
+  const steps=el('ol','',body);steps.className='verification-steps';
+  for(const instruction of ['Confirm visual alignment.','Rotate the outline to match the marker.','Resize the outline to match its edges.','Confirm and continue.'])el('li',instruction,steps);
   const view=el('canvas','',body);view.width=840;view.height=360;
   view.style.cssText='position:static;width:100%;height:auto;background:#091320;touch-action:none';
   view.setAttribute('aria-label','Interactive survey marker overlay');
   const tools=el('div','',body),live=el('p','',body);
+  tools.className='verification-tools';
   const settings=el('details','',body);el('summary','Reference dimensions and notes',settings);
   const notes=labelled(settings,'Marker notes');notes.value=prior?.notes||'';notes.oninput=edit;
+  observationInput.value=notes.value;
+  observationInput.oninput=()=>{notes.value=observationInput.value;edit()};
+  notes.oninput=()=>{observationInput.value=notes.value;edit()};
   const survey=verification.reference||{width:609.6,height:609.6};
   function number(parent,label,value){const input=labelled(parent,label);input.type='number';input.min='1';input.max='100000';input.step='any';input.value=value;return input}
   const sw=number(settings,'Survey reference width (mm)',survey.width),sh=number(settings,'Survey reference height (mm)',survey.height);
@@ -1283,6 +1312,8 @@ function openVerificationWizard(){
   const [mx,my]=pixel(g.p),dx=Math.abs(meta.dx),dy=Math.abs(meta.dy);
   let shape={x:0,y:0,w:.6096,h:.6096,a:0,...prior?.dimensions?.overlay};
   if(!prior?.dimensions){shape.w=Number(rw.value)/1000;shape.h=Number(rh.value)/1000}
+  lock.checked=Math.abs(shape.w-shape.h)<1e-9;
+  lock.onchange=()=>{if(lock.checked)shape.h=shape.w;edit();paint()};
   let zoom=230,pan=[0,0],crop,loading=true,drag;
   const c=view.getContext('2d');
   const center=()=>[420+pan[0],180+pan[1]];
@@ -1291,22 +1322,27 @@ function openVerificationWizard(){
    c.clearRect(0,0,840,360);
    if(crop){c.imageSmoothingEnabled=false;c.drawImage(crop.image,x+(crop.left-mx)*dx*zoom,y+(crop.top-my)*dy*zoom,crop.image.width*dx*zoom,crop.image.height*dy*zoom)}
    c.strokeStyle='#73eaff';c.beginPath();c.moveTo(x-12,y);c.lineTo(x+12,y);c.moveTo(x,y-12);c.lineTo(x,y+12);c.stroke();
-   if(crop){
+   if(crop&&status!=='Target not identifiable'){
     c.save();c.translate(x+shape.x*zoom,y+shape.y*zoom);c.rotate(shape.a);
     const w=shape.w*zoom/2,h=shape.h*zoom/2;
     c.strokeStyle='#fff';c.lineWidth=2;c.strokeRect(-w,-h,2*w,2*h);
-    c.beginPath();c.moveTo(0,-h);c.lineTo(0,-h-20);c.stroke();
-    c.fillStyle='#56ffae';for(const [u,v] of [[w,h],[w,0],[0,h],[0,-h-20]])c.fillRect(u-5,v-5,10,10);
+    c.beginPath();c.moveTo(0,-h);c.lineTo(0,-h-26);c.stroke();
+    c.fillStyle='#ff9c41';c.beginPath();c.arc(0,-h-26,14,0,Math.PI*2);c.fill();
+    c.strokeStyle='#1a2330';c.beginPath();c.arc(0,-h-26,7,-.65,4.6);c.stroke();
+    c.beginPath();c.moveTo(-6,-h-35);c.lineTo(-1,-h-33);c.lineTo(-4,-h-29);c.stroke();
+    c.fillStyle='#56ffae';for(const [u,v] of handles(w,h))c.fillRect(u-5,v-5,10,10);
     c.restore();
    }
    const mm=(value)=>value.toFixed(1);
-   live.textContent=loading?'Loading native pixels…':!crop?'Preview unavailable. Skip with a reason.':
+   live.textContent=status==='Target not identifiable'?'Dimensional verification unavailable for this marker.':loading?'Loading native pixels…':!crop?'Preview unavailable. Skip with a reason.':
     `${mm(shape.w*1000)} × ${mm(shape.h*1000)} mm · Δ ${mm(shape.w*1000-Number(rw.value))} / ${mm(shape.h*1000-Number(rh.value))} mm · GSD ${mm(dx*1000)} × ${mm(dy*1000)} mm/px`;
   }
   function magnify(f){zoom=Math.min(1600,Math.max(35,zoom*f));paint()}
   btn(tools,'Zoom in',()=>magnify(1.3));btn(tools,'Zoom out',()=>magnify(1/1.3));
-  btn(tools,'Reset overlay',()=>{shape={x:0,y:0,w:Number(rw.value)/1000||.6096,h:Number(rh.value)/1000||.6096,a:0};edit();paint()});
-  el('p','Drag inside the outline to move it. Drag the top handle to rotate, or the edge and corner handles to resize. Hold Shift and drag to pan. No snapping. Zoom does not add image detail.',body);
+  btn(tools,'Reset overlay',()=>{shape={x:0,y:0,w:Number(rw.value)/1000||.6096,h:Number(rh.value)/1000||.6096,a:0};if(lock.checked)shape.h=shape.w;edit();paint()});
+  for(const degrees of [-1,1])btn(settings,`Rotate ${degrees>0?'+':''}${degrees}°`,()=>{if(status==='Target not identifiable')return;shape.a+=degrees*Math.PI/180;edit();paint()});
+  el('p','Shift-drag to pan. Measurements use native imagery without snapping.',settings);
+  function handles(w,h){return [[w,h,1,1],[-w,h,-1,1],[w,-h,1,-1],[-w,-h,-1,-1],...(lock.checked?[]:[[w,0,1,0],[-w,0,-1,0],[0,h,0,1],[0,-h,0,-1]])]}
   const coords=e=>{const r=view.getBoundingClientRect();return [(e.clientX-r.left)*840/r.width,(e.clientY-r.top)*360/r.height]};
   view.onpointerdown=e=>{
    if(!crop||e.button!==0)return;
@@ -1314,8 +1350,9 @@ function openVerificationWizard(){
    const u=x-cx-s.x*zoom,v=y-cy-s.y*zoom,cs=Math.cos(s.a),sn=Math.sin(s.a);
    const a=u*cs+v*sn,b=-u*sn+v*cs,w=s.w*zoom/2,h=s.h*zoom/2;
    const near=(p,q)=>Math.hypot(a-p,b-q)<15;
-   const mode=e.shiftKey?'pan':near(0,-h-20)?'rotate':near(w,h)?'both':near(w,0)?'width':near(0,h)?'height':Math.abs(a)<=w&&Math.abs(b)<=h?'move':'pan';
-   drag={x,y,cx,cy,s,mode,pan:[...pan],angle:Math.atan2(v,u)};
+   const handle=handles(w,h).find(([p,q])=>near(p,q));
+   const mode=e.shiftKey||status==='Target not identifiable'?'pan':near(0,-h-26)?'rotate':handle?'resize':Math.abs(a)<=w&&Math.abs(b)<=h?'move':'pan';
+   drag={x,y,cx,cy,s,mode,handle,pan:[...pan],angle:Math.atan2(v,u)};
    view.setPointerCapture(e.pointerId);
   };
   view.onpointermove=e=>{
@@ -1325,17 +1362,27 @@ function openVerificationWizard(){
    if(mode==='move'){shape.x=s.x+u/zoom;shape.y=s.y+v/zoom}
    else if(mode==='rotate')shape.a=s.a+Math.atan2(y-drag.cy-s.y*zoom,x-drag.cx-s.x*zoom)-drag.angle;
    else{
-    if(mode!=='height')shape.w=Math.max(.001,s.w+2*(u*Math.cos(s.a)+v*Math.sin(s.a))/zoom);
-    if(mode!=='width')shape.h=Math.max(.001,s.h+2*(-u*Math.sin(s.a)+v*Math.cos(s.a))/zoom);
-    if(lock.checked)shape.w=shape.h=mode==='height'?shape.h:shape.w;
+    const [, ,sx,sy]=drag.handle;
+    const dw=2*sx*(u*Math.cos(s.a)+v*Math.sin(s.a))/zoom,dh=2*sy*(-u*Math.sin(s.a)+v*Math.cos(s.a))/zoom;
+    if(lock.checked)shape.w=shape.h=Math.max(.001,s.w+(dw+dh)/2);
+    else{shape.w=Math.max(.001,s.w+dw);shape.h=Math.max(.001,s.h+dh)}
    }
    edit();paint();
   };
   view.onpointerup=view.onpointercancel=()=>{drag=null};
-  const measure=labelled(body,'I checked the overlay against the visible marker');measure.type='checkbox';measure.checked=!!prior?.dimensions;measure.onchange=edit;
+  const actions=el('div','',body);actions.className='verification-actions';
+  const measure=labelled(actions,'I checked the overlay against the visible marker');measure.type='checkbox';measure.checked=!!prior?.dimensions;measure.onchange=edit;
+  function updateStatus(){
+   statusButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(choices[i][1]===status)));
+   observationInput.parentElement.hidden=status!=='Discrepancy observed';
+   measure.disabled=lock.disabled=status==='Target not identifiable';
+   if(measure.disabled)measure.checked=false;
+  }
+  updateStatus();
+  btn(actions,'Confirm & Next',()=>advance(false)).dataset.next='';
   function advance(skip){
    if(!operator.value.trim()||(!skip&&!status)|| (skip&&!notes.value.trim())){
-    settings.open=true;feedback.textContent=skip?'Enter your name and a skip reason in Marker notes.':'Enter your name and choose an alignment observation.';return;
+    settings.open=true;feedback.textContent=skip?'Enter your name and a skip reason in Marker notes.':'Enter your name and choose an alignment observationInput.';return;
    }
    if(!skip&&!crop&&status!=='Target not identifiable'){feedback.textContent='Wait for the preview or skip with a reason.';return}
    const dimensions=!skip&&crop&&measure.checked&&status!=='Target not identifiable';
@@ -1352,7 +1399,6 @@ function openVerificationWizard(){
   btn(body,'Previous',()=>{if(!dirty||confirm('Discard unconfirmed changes?')){dirty=false;index--;render()}}).disabled=index===0;
   btn(body,'View summary',()=>{if(!dirty||confirm('Discard unconfirmed changes?')){dirty=false;index=markers.length;render()}});
   btn(body,'Skip with Reason',()=>advance(true));
-  btn(body,'Confirm & Next',()=>advance(false)).dataset.next='';
   paint();
   const left=Math.max(0,Math.floor(mx)-128),top=Math.max(0,Math.floor(my)-128);
   const right=Math.min(meta.w,Math.floor(mx)+128),bottom=Math.min(meta.h,Math.floor(my)+128);
@@ -1566,7 +1612,7 @@ function gapWorkspace(){
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint&&guidedStep===5&&!verification.decision)openVerificationWizard()});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.2 Beta — Human Acceptance Testing';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.3 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();

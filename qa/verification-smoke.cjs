@@ -12,7 +12,10 @@ async function run() {
     const button = name=>page.getByRole('button',{name,exact:true});
     await page.goto(process.env.TALOS_URL || 'http://127.0.0.1:8768/');
     await button('Load Demo Data').click();
-    await page.getByRole('heading',{name:'No survey markers were imported'}).waitFor();
+    await page.getByRole('heading',{name:'No survey markers were imported'}).waitFor({timeout:8000}).catch(async error=>{
+      console.error(await page.locator('dialog[open]').allTextContents(),errors);
+      throw error;
+    });
     assert.equal(await button('2. Verify survey').getAttribute('aria-current'),'step');
     await page.getByLabel('Verification decision').selectOption('Verification unavailable');
     await page.getByLabel('Decision explanation').fill('No targets in public training package');
@@ -83,15 +86,33 @@ async function run() {
       await survey.getByText(/609.6 × 609.6 mm/).waitFor();
       await survey.getByRole('dialog').getByLabel('Operator',{exact:true}).fill('Marker QA');
       const view=survey.getByLabel('Interactive survey marker overlay');
-      const {x,y,width,height}=await view.boundingBox();
       async function drag(a,b){
+        await view.scrollIntoViewIfNeeded();
+        const {x,y,width,height}=await view.boundingBox();
         const pointer=([u,v])=>survey.mouse.move(x+u*width/840,y+v*height/360);
         await pointer(a);await survey.mouse.down();await pointer(b);await survey.mouse.up();
       }
+      const lock=survey.getByLabel('Lock square');
+      assert.equal(await lock.isChecked(),true);
+      assert.equal(await survey.locator('#verification-wizard details').last().getAttribute('open'),null);
+      const aligned=survey.getByRole('button',{name:'Aligned',exact:true});
+      const tint=()=>aligned.evaluate(node=>getComputedStyle(node).backgroundColor);
+      const baseTint=await tint();await aligned.hover();assert.notEqual(await tint(),baseTint);
+      await click('Discrepancy');
+      assert.equal(await survey.getByLabel('Observation (optional)').isVisible(),true);
+      await click('Aligned');
+      assert.equal(await aligned.getAttribute('aria-pressed'),'true');
+      assert.equal(await aligned.locator('.selection-tick').isVisible(),true);
+      await drag([490,250],[513,273]);
+      const scaled=(await survey.getByText(/mm · Δ/).innerText()).match(/^(\d+\.\d+) × (\d+\.\d+) mm/);
+      assert.ok(Math.abs(Number(scaled[1])-809.6)<5,scaled[0]);
+      assert.equal(scaled[1],scaled[2]);
+      await click('Reset overlay');
+      await lock.uncheck();
       await drag([420,180],[430,185]);
       await drag([500,185],[523,185]);
       await survey.getByText(/809.[0-9] × 609.6 mm|810.[0-9] × 609.6 mm/).waitFor();
-      await drag([430,95],[520,185]);
+      await drag([430,89],[526,185]);
       await click('Aligned');
       await survey.getByLabel('I checked the overlay against the visible marker').check();
       await click('Confirm & Next');
@@ -100,7 +121,9 @@ async function run() {
       await survey.getByText('Previously recorded: Visually aligned').waitFor();
       await survey.getByText(/809.[0-9] × 609.6 mm|810.[0-9] × 609.6 mm/).waitFor();
       await click('Confirm & Next');
-      await click('Not Visible');await click('Confirm & Next');
+      await click('Not Visible');
+      assert.equal(await survey.getByLabel('I checked the overlay against the visible marker').isDisabled(),true);
+      await click('Confirm & Next');
       await survey.getByRole('heading',{name:/Marker 3 of 3 · P10 ·/}).waitFor();
       await click('Skip with Reason');
       await survey.getByLabel('Marker notes').fill('Obscured by shadow');
