@@ -401,7 +401,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Delete'&&selected>=0&&!qa.conflict)deleteFeature(selected);
 });
  
-function fillRemaining(){if(!meta||qa.conflict||!window.polygonClipping)return alert('Load a valid survey first.');reconcile();let gaps=recon?.gaps;if(!gaps?.length)return alert('No remaining land, or no operational boundary.');let k=$('kind').value;if(k==='Custom')k=$('custom').value.trim();if(!k||classGroups['Linear features'].includes(k)||boundaryKinds.has(k)||['Excluded land','Unclassified / requires review'].includes(k))return alert('Select a land classification first.');let next=gaps.map(([outer,...holes],i)=>({type:'area',kind:k,name:k+' — remaining '+(i+1),color:colors[kinds.indexOf($('kind').value)]||'#ffffff',points:outer.slice(0,-1),holes:holes.map(ring=>ring.slice(0,-1))}));if(!next.every(validFeature))return alert('Remaining geometry is not valid for the current editor.');if(!confirm('Create '+next.length+' area(s), '+areaMulti(gaps).toFixed(2)+' m², as '+k+'? Existing areas will not change.'))return;remember();features.push(...next);selected=-1;schedule();props();draw()}
+function fillRemaining(){if(!meta||qa.conflict||!window.polygonClipping)return alert('Load a valid survey first.');reconcile();let gaps=recon?.gaps;if(!gaps?.length)return alert('No remaining land, or no operational boundary.');let k=$('kind').value;if(k==='Custom')k=$('custom').value.trim();if(!k||classGroups['Linear features'].includes(k)||boundaryKinds.has(k)||['Excluded land','Unclassified / requires review'].includes(k))return alert('Select a land classification first.');let next=gaps.map(([outer,...holes],i)=>({type:'area',kind:k,name:k+' — remaining '+(i+1),color:colors[kinds.indexOf($('kind').value)]||'#ffffff',points:outer.slice(0,-1),holes:holes.map(ring=>ring.slice(0,-1))}));if(!next.every(validFeature))return alert('Remaining geometry is not valid for the current editor.');if(!confirm('Create '+next.length+' area(s), '+areaMulti(gaps).toFixed(2)+' m², as '+k+'? Existing areas will not change. Automatically generated areas must be visually checked against the aerial imagery. Verify boundary alignment and classification before approving measurements.'))return;remember();features.push(...next);selected=-1;schedule();props();draw()}
 const reconcile41=reconcile;reconcile=function(){reconcile41();btn(reconciliation,'Fill remaining land',fillRemaining)};
 
 
@@ -982,11 +982,12 @@ const stepButtons=stepNames.map((name,i)=>btn(guidedSteps,(i+1)+'. '+name,()=>go
 const guidedTitle=el('h2','',guidedPanel),guidedHint=el('p','',guidedPanel),guidedActions=el('div','',guidedPanel),guidedStatus=el('p','',guidedPanel);
 function goGuided(i){
  if(i>0&&!meta){open.click();return}
- if(draft.length&&i!==guidedStep){alert('Finish or cancel your current drawing first.');return}
+ if(draft.length){alert('Finish or cancel your current drawing first.');return}
  if(i===3){if(review.hidden)toggleReview(true);if(review.hidden)return}
  else if(!review.hidden)toggleReview(false);
  guidedStep=i;
  if(i===1&&!qa.conflict){classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')}
+ if(i===2&&!qa.conflict){if(boundaryKinds.has(classSelect.value)){classSelect.value='Grassland and landscaping';classSelect.dispatchEvent(new Event('change'))}mode(classGroups['Linear features'].includes(classSelect.value)?'line':'area')}
  refreshGuided();
 }
 function setGuided(on){
@@ -1010,7 +1011,7 @@ function refreshGuided(){
  const action=(label,fn)=>btn(guidedActions,label,fn);
  if(guidedStep===0){action('Open survey / demo',()=>open.click());action('Continue to boundary',()=>goGuided(1))}
  if(guidedStep===1){action('Draw operational boundary',()=>{if(draft.length)return alert('Finish or cancel your drawing first.');classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')});action('Continue to measurements',()=>goGuided(2))}
- if(guidedStep===2){action('Fill remaining land',fillRemaining);action('Review measurements',()=>goGuided(3))}
+ if(guidedStep===2){action('Fill gaps',()=>{if(draft.length)return alert('Finish or cancel your current drawing first.');fillRemaining()});action('Review measurements',()=>goGuided(3))}
  if(guidedStep===4){action('Generate PDF report',()=>$('report').click());action('Export CSV',()=>$('export').click());action('Export annotated map',()=>$('png').click());action('Back to review',()=>goGuided(3))}
  if(guidedStep===1||guidedStep===2)action('Cancel drawing',()=>$('cancel').click());
  if(meta)action('Save project',()=>$('save').click());
@@ -1050,7 +1051,7 @@ const visualIcons={
 };
 function visualIcon(key){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');svg.classList.add('guided-icon');p.setAttribute('d',visualIcons[key]||visualIcons.arrow);p.setAttribute('fill','none');p.setAttribute('stroke','currentColor');p.setAttribute('stroke-width','1.8');p.setAttribute('stroke-linecap','round');p.setAttribute('stroke-linejoin','round');svg.append(p);return svg}
 function decorateVisual(button,key){if(!button.querySelector('.guided-icon'))button.prepend(visualIcon(key));button.classList.add('visual-action')}
-const visualKeys={'Move map':'move','Draw area':'area','Measure line':'line','Select / edit':'select','Undo':'undo','Redo':'redo','Finish drawing':'check','Fit map':'fit','Trace boundary':'trace','Open survey / demo':'folder','Draw operational boundary':'boundary','Continue to boundary':'arrow','Continue to measurements':'arrow','Fill remaining land':'area','Review measurements':'review','Generate PDF report':'report','Generate report':'report','Export CSV':'report','Export annotated map':'report','Back to review':'review','Cancel drawing':'close','Save project':'save','Group selected':'group','Ungroup selected':'ungroup','Select all':'check','Clear selection':'close','Select filtered rows':'filter','Select filtered classification':'filter','Zoom to selected geometry':'zoom','Fit preview':'fit'};
+const visualKeys={'Move map':'move','Draw area':'area','Measure line':'line','Select / edit':'select','Undo':'undo','Redo':'redo','Finish drawing':'check','Fit map':'fit','Trace boundary':'trace','Open survey / demo':'folder','Draw operational boundary':'boundary','Continue to boundary':'arrow','Continue to measurements':'arrow','Fill remaining land':'area','Fill gaps':'area','Review measurements':'review','Generate PDF report':'report','Generate report':'report','Export CSV':'report','Export annotated map':'report','Back to review':'review','Cancel drawing':'close','Save project':'save','Group selected':'group','Ungroup selected':'ungroup','Select all':'check','Clear selection':'close','Select filtered rows':'filter','Select filtered classification':'filter','Zoom to selected geometry':'zoom','Fit preview':'fit'};
 guidedStyle.textContent+=`
 body.guided #guidedSteps button{display:flex;align-items:center;justify-content:center;gap:9px;min-height:52px;border-radius:9px;font-weight:600;background:#13243a;color:#b7c9df}
 body.guided #guidedSteps button[aria-current=step]{background:#245e99;color:white;border-color:#519df1}
@@ -1097,8 +1098,9 @@ refreshGuided=function(){
  if(meta&&!qa.conflict)guidedStatus.textContent=features.length+' measured features\\n'+[...reconciliation.querySelectorAll('p')].map(p=>p.textContent).join('\\n');
  reviewNav.textContent=review.hidden?'Review & Group':'Survey Workspace';
 };
+const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.7.1';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.7.1a';
 setSurveyDetails();
 savedState = projectState();
 schedule();
