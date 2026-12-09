@@ -1,6 +1,8 @@
 
 (()=>{'use strict';
 let qa={},files={},fingerprint='',approval=null,busy=false,undoStack=[],redoStack=[],gesture=null;
+const emptyVerification=()=>({alignment:[],dimensions:[],baselines:[],decision:null});
+let verification=emptyVerification();
 const el=(tag,txt,parent)=>{let e=document.createElement(tag);if(txt)e.textContent=txt;if(parent)parent.append(e);return e};
 const btn=(parent,label,fn)=>{let b=el('button',label,parent);b.type='button';b.onclick=fn;return b};
 const css=el('style','',document.head);css.textContent='dialog{background:#102030;color:#edf6ff;border:1px solid #50657e;border-radius:12px;padding:24px;width:min(560px,92vw)}dialog::backdrop{background:#000b}#ready{float:right;padding:10px;border-radius:6px;font-weight:bold}#properties{padding:10px;border:1px solid #50657e;border-radius:8px}#mapTools button.active{background:#26759b}#mapReadout{bottom:90px}#packageSummary{white-space:pre-wrap} @media print{#ready,#mapReadout,dialog{display:none!important}}';
@@ -9,7 +11,7 @@ const aside=document.querySelector('aside'),advanced=el('details','',aside);el('
 const modal=el('dialog','',document.body);el('h2','Open a land survey',modal);el('p','Choose the folder supplied by the survey team. Include the GeoTIFF, matching TFW, Emlid CSV and DroneDeploy PDF. To resume, include your saved TALOS project.',modal);
 const folder=el('input','',modal);folder.type='file';folder.multiple=true;folder.setAttribute('webkitdirectory','');const message=el('p','Select a survey folder to begin.',modal);btn(modal,'Close / manual import',()=>modal.close());const open=btn(aside,'Open survey folder / resume',()=>{folder.value='';modal.showModal()});aside.prepend(open);
 const properties=el('section','',aside);properties.id='properties';aside.prepend(properties);
-const snapshot=()=>JSON.stringify({features,hiddenKinds:[...hiddenKinds]});
+const snapshot=()=>JSON.stringify({features,hiddenKinds:[...hiddenKinds],verification});
 const projectState=()=>JSON.stringify({
   geometry:snapshot(), gcps, site:$('site').value, operator:$('operator').value,
   date:$('date').value, details:readSurveyDetails()
@@ -22,6 +24,7 @@ function restore(stack,other){
   other.push(snapshot());
   const state=JSON.parse(stack.pop());
   features=state.features;
+  verification=state.verification;
   hiddenKinds.clear();
   for(const kind of state.hiddenKinds)hiddenKinds.add(kind);
   selected=-1; draft=[]; cancelTrace(); schedule(); draw(); props();
@@ -40,6 +43,8 @@ function assign(id,f){let d=new DataTransfer();d.items.add(f);$(id).files=d.file
 const originalTiff=$('tiff').onchange,originalCsv=$('csv').onchange,originalTfw=$('tfw').onchange;
 let loadedTiff;
 function startProject(file) {
+  verification=emptyVerification();
+  if(guided)guidedStep=0;
   qa={}; approval=null; fingerprint=''; files={tiff:file}; loadedTiff=file;
   $('site').value=''; $('operator').value=''; $('date').value=new Date().toISOString().slice(0,10);
   setSurveyDetails({imagerySource:file.name,resolution:(Math.abs(meta.dx)*100).toFixed(2)+' cm/px'});
@@ -120,9 +125,16 @@ const oldFinish=finish;finish=function(){if(!meta||qa.conflict)return;const type
   if(!['area','line','point'].includes(type)||!validPoints(draft,type))return;
   if(type==='area'&&!validRing(draft)){showHint('Use at least three distinct vertices. Check that polygon edges do not cross.');return}
   if(type==='area'&&samePoint(draft[0],draft.at(-1)))draft.pop();remember();oldFinish();selected=features.length-1;mode('edit');selected=features.length-1;draw();props()};$('finish').onclick=finish;
-$('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),view:{scale,ox,oy}},null,2)],{type:'application/json'}))};
+$('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),verification:{schema:1,observations:verification},view:{scale,ox,oy}},null,2)],{type:'application/json'}))};
 async function resume(file){let p=JSON.parse(await file.text());if(p.version!==3||!fingerprint||p.fingerprint!==fingerprint)throw Error('Saved project does not match this survey package');if(p.hiddenKinds!==undefined&&(!Array.isArray(p.hiddenKinds)||!p.hiddenKinds.every(k=>typeof k==='string')))throw Error('Invalid project layers');if(!Array.isArray(p.features)||!p.features.every(f=>f&&['area','line','point'].includes(f.type)&&typeof f.kind==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)&&validFeature(f)&&validHolePlacement(f)))throw Error('Invalid project geometry');
   if(!Array.isArray(p.gcps)||!p.gcps.every(g=>g&&typeof g.id==='string'&&validPoints([g.p],'point')))throw Error('Invalid project control points');
+  const observations=p.verification?.observations;
+  if(p.verification && (p.verification.schema!==1 || !Array.isArray(observations?.alignment) ||
+    !Array.isArray(observations?.dimensions) || !Array.isArray(observations?.baselines) ||
+    observations.alignment.some(row=>!row || typeof row.id!=='string' || typeof row.status!=='string') ||
+    (observations.decision!==null && typeof observations.decision?.outcome!=='string')))
+    throw Error('Invalid survey verification records');
+  verification=observations || emptyVerification();
   features=p.features; gcps=p.gcps; resetWorkspace();
   for(const kind of p.hiddenKinds||[])hiddenKinds.add(kind);
   for(let k of ['site','operator','date'])$(k).value=p[k]||'';setSurveyDetails(p.details);savedState=projectState();readiness();if(p.view&&[p.view.scale,p.view.ox,p.view.oy].every(Number.isFinite)&&p.view.scale>0){({scale,ox,oy}=p.view)}selected=-1;draft=[];schedule();draw();props()}
@@ -570,6 +582,7 @@ let surveyView, hiddenSurveyNodes = [], zoomSelection = false;
 function toggleReview(on) {
   if (on && !meta) return alert('Load a survey first');
   if (on && draft.length) return alert('Finish or cancel the current drawing first');
+  if (on && guided && !verification.decision) return goGuided(5);
   review.hidden = !on;
   reviewNav.textContent = on ? 'Survey Workspace' : 'Measurement Review';
   if (on) {
@@ -919,6 +932,16 @@ $('report').onclick = () => {
     el('dt', label, pair);
     el('dd', value || 'Not recorded', pair);
   }
+  el('h2', 'Survey Verification', d.body);
+  const decision=verification.decision;
+  el('p', decision ? [decision.outcome, decision.notes, decision.operator, decision.recordedAt].filter(Boolean).join(' · ') : 'No verification decision recorded.', d.body);
+  el('p', 'Visual marker checks do not quantify absolute positional accuracy.', d.body);
+  for(const row of verification.alignment){
+    el('p', [row.id,row.classification,row.status,row.notes,row.operator,row.recordedAt].filter(Boolean).join(' · '),d.body);
+  }
+  for(const [label,value] of [['Ground-control RMS',qa.report?.gcpRms],['Checkpoint RMS',qa.report?.checkpointRms]]){
+    if(Number.isFinite(value))el('p', 'Processing report '+label+' · '+value+' cm',d.body);
+  }
   el('h2', 'Methodology and limitations', d.body);
   el('p', 'Features are interpreted or digitised against the supplied imagery. Measurements are British National Grid (EPSG:27700) grid lengths and plan areas. Observed extents do not establish legal ownership. Building footprints are plan measurements.', d.body);
   if (details.type === 'desktop') el('p', 'Desktop interpretation. Field verification and independent physical survey validation have not been established by this report.', d.body);
@@ -985,16 +1008,127 @@ const guidedPanel=el('section','',aside);guidedPanel.id='guidedPanel';aside.prep
 const modeSwitch=btn(document.querySelector('header'),'Advanced Mode',()=>setGuided(!guided));
 let guided=true, guidedStep=0;
 try{guided=localStorage.getItem('talos-interface')!=='advanced'}catch(e){}
-const stepNames=['Load survey','Define boundary','Measure land','Review measurements','Generate report'];
-const stepButtons=stepNames.map((name,i)=>btn(guidedSteps,(i+1)+'. '+name,()=>goGuided(i)));
+const stepNames=['Load survey','Define boundary','Measure land','Review & Group','Generate report','Verify survey'];
+const stepOrder=[0,5,1,2,3,4];
+const stepButtons=[];
+stepOrder.forEach((step,index)=>{stepButtons[step]=btn(guidedSteps,(index+1)+'. '+stepNames[step],()=>goGuided(step))});
 const guidedTitle=el('h2','',guidedPanel),guidedHint=el('p','',guidedPanel),guidedActions=el('div','',guidedPanel),guidedStatus=el('p','',guidedPanel);
+const hasBoundary=()=>features.some(f=>f.type==='area'&&boundaryKinds.has(f.kind)&&f.kind!=='Client-supplied ownership boundary');
+const verificationNav=btn(document.querySelector('header'),'Survey Verification',()=>openVerification());
+verificationNav.id='advancedVerification';
+guidedStyle.textContent+='body.guided #advancedVerification{display:none}';
+const alignmentStatuses=['Visually aligned','Discrepancy observed','Target not identifiable','Verification unavailable'];
+function openVerification(){
+ if(!meta||draft.length)return alert('Load a survey and finish or cancel any drawing first.');
+ const d=el('dialog','',document.body);
+ el('h2','Survey Verification',d);
+ el('p','Compare the imported point with the physical target in the image. Record what you can see. This check does not establish positional accuracy.',d);
+ const gsdX=Math.abs(meta.dx)*1000,gsdY=Math.abs(meta.dy)*1000;
+ el('p',`Exported imagery resolution: ${gsdX.toFixed(1)} × ${gsdY.toFixed(1)} mm per pixel. Enlarging the preview does not add image detail.`,d);
+ const progress=el('p','',d);
+ const marker=options(d,'Survey marker',[['','Choose a marker'],...gcps.map((g,i)=>[String(i),g.id+' · '+(g.status||'Unclassified')])]);
+ const preview=el('canvas','',d);
+ preview.width=480;preview.height=240;
+ preview.style.cssText='position:static;width:100%;height:auto;background:#091320;image-rendering:pixelated';
+ preview.setAttribute('aria-label','Marker preview with imported location marked by a crosshair');
+ const status=options(d,'Visual alignment',[['','Choose what you observed'],...alignmentStatuses.map(value=>[value,value])]);
+ const notes=labelled(d,'Alignment notes');
+ const outcome=options(d,'Verification decision',[
+  ['', 'Choose a decision'],
+  ['Completed with limitations','Completed with limitations'],
+  ['Further investigation required','Further investigation required'],
+  ['Verification unavailable','Verification unavailable']
+ ]);
+ const reason=labelled(d,'Decision explanation');
+ const operator=labelled(d,'Operator');
+ operator.value=$('operator').value;
+ const feedback=el('p','',d);feedback.setAttribute('role','status');
+ const record=()=>({operator:operator.value.trim(),recordedAt:new Date().toISOString()});
+ const selectedMarker=()=>marker.value===''?null:gcps[Number(marker.value)];
+ function showProgress(){
+  progress.textContent=verification.alignment.length+' marker observations recorded. Aim for at least three distributed markers, including checkpoints where available.';
+  outcome.value=verification.decision?.outcome||'';
+  reason.value=verification.decision?.notes||'';
+  if(!gcps.length)progress.textContent='No survey markers supplied. Desktop assessments can record verification as unavailable.';
+ }
+ let previewedMarker=null;
+ async function showMarker(){
+  previewedMarker=null;
+  const g=selectedMarker(),c=preview.getContext('2d');
+  c.clearRect(0,0,preview.width,preview.height);
+  if(!g)return;
+  const [x,y]=pixel(g.p);
+  const left=Math.max(0,Math.floor(x)-60),top=Math.max(0,Math.floor(y)-30);
+  const right=Math.min(meta.w,Math.floor(x)+60),bottom=Math.min(meta.h,Math.floor(y)+30);
+  const width=right-left,height=bottom-top;
+  status.value=verification.alignment.find(row=>row.id===g.id)?.status||'';
+  notes.value=verification.alignment.find(row=>row.id===g.id)?.notes||'';
+  if(width<=0||height<=0){feedback.textContent='This point is outside the imagery preview.';return;}
+  let rgb;
+  try{
+   rgb=await activeMapImage.readRGB({window:[left,top,right,bottom],interleave:true});
+  }catch{
+   if(d.open&&selectedMarker()===g)feedback.textContent='Native imagery could not be read for this marker.';
+   return;
+  }
+  if(!d.open||selectedMarker()!==g)return;
+  const crop=el('canvas','');crop.width=width;crop.height=height;
+  const cropContext=crop.getContext('2d'),image=cropContext.createImageData(width,height);
+  for(let i=0;i<width*height;i++){
+   image.data.set([rgb[i*3],rgb[i*3+1],rgb[i*3+2],255],i*4);
+  }
+  cropContext.putImageData(image,0,0);
+  c.imageSmoothingEnabled=false;
+  c.drawImage(crop,240+(left-x)*4,120+(top-y)*4,width*4,height*4);
+  feedback.textContent='Native raster pixels shown.';
+  previewedMarker=g;
+  c.strokeStyle='#00e5ff';
+  c.beginPath();
+  for(const [a,b] of [[[-16,0],[-4,0]],[[4,0],[16,0]],[[0,-16],[0,-4]],[[0,4],[0,16]]]){
+   c.moveTo(240+a[0],120+a[1]);c.lineTo(240+b[0],120+b[1]);
+  }
+  c.stroke();
+ }
+ marker.onchange=showMarker;
+ btn(d,'Save marker observation',()=>{
+  const g=selectedMarker();
+  if(!g||!status.value||!operator.value.trim()){feedback.textContent='Choose a marker, record what you observed and enter your name.';return;}
+  if(previewedMarker!==g&&status.value!=='Verification unavailable'){
+   feedback.textContent='Wait for the marker preview or record verification as unavailable.';return;
+  }
+  remember();
+  verification.alignment=verification.alignment.filter(row=>row.id!==g.id);
+  verification.alignment.push({id:g.id,classification:g.status||'Unclassified',status:status.value,notes:notes.value.trim(),...record()});
+  verification.decision=null;
+  showProgress();refreshGuided();
+  feedback.textContent='Marker observation saved. Record a new verification decision.';
+ }).disabled=!gcps.length;
+ btn(d,'Save verification decision',()=>{
+  if(!outcome.value||!reason.value.trim()||!operator.value.trim()){
+   feedback.textContent='Choose a decision and enter an explanation and your name.';return;
+  }
+  if(verification.alignment.some(row=>row.status==='Discrepancy observed')&&outcome.value!=='Further investigation required'){
+   feedback.textContent='A marker discrepancy is unresolved. Record Further investigation required.';return;
+  }
+  remember();
+  verification.decision={outcome:outcome.value,notes:reason.value.trim(),...record()};
+  refreshGuided();
+  feedback.textContent='Verification decision saved.';
+ });
+ btn(d,'Close',()=>d.close());
+ d.addEventListener('close',()=>d.remove(),{once:true});
+ showProgress();
+ d.showModal();
+}
 function goGuided(i){
  if(i>0&&!meta){open.click();return}
  if(draft.length){alert('Finish or cancel your current drawing first.');return}
+ if(i!==0&&i!==5&&!verification.decision){goGuided(5);return}
+ if(i===2&&!hasBoundary()){goGuided(1);return}
  if(i===3){if(review.hidden)toggleReview(true);if(review.hidden)return}
  else if(!review.hidden)toggleReview(false);
  guidedStep=i;
- if(i===1&&!qa.conflict){classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')}
+ if(i===1&&!qa.conflict&&!hasBoundary()){classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')}
  if(i===2&&!qa.conflict){if(boundaryKinds.has(classSelect.value)){classSelect.value='Grassland and landscaping';classSelect.dispatchEvent(new Event('change'))}mode(classGroups['Linear features'].includes(classSelect.value)?'line':'area')}
  refreshGuided();
 }
@@ -1002,7 +1136,7 @@ function setGuided(on){
  guided=on;document.body.classList.toggle('guided',on);guidedBar.hidden=!on;guidedPanel.hidden=!on;
  modeSwitch.textContent=on?'Advanced Mode':'Standard Mode';
  if(on&&!snapping){snapping=true;snapButton.textContent='Snap: on';draw()}
- if(on){guidedStep=!review.hidden?3:meta?2:0;document.querySelector('main').classList.remove('wide');sidebarToggle.textContent='Hide sidebar';sidebarToggle.setAttribute('aria-expanded','true')}
+ if(on){guidedStep=!review.hidden?3:meta?(verification.decision?(hasBoundary()?2:1):5):0;document.querySelector('main').classList.remove('wide');sidebarToggle.textContent='Hide sidebar';sidebarToggle.setAttribute('aria-expanded','true')}
  try{localStorage.setItem('talos-interface',on?'standard':'advanced')}catch(e){}
  refreshGuided();requestAnimationFrame(resize);
 }
@@ -1017,20 +1151,30 @@ function refreshGuided(){
  guidedHint.textContent=['Open a survey folder or practise with the demo dataset.','Draw around the operational land. Click the starting corner to close the boundary.','Choose a classification, then click around each area. Snap is enabled automatically.','Select measurements to inspect, classify or group them.','Check the site details and review status before exporting.'][guidedStep];
  guidedActions.replaceChildren();
  const action=(label,fn)=>btn(guidedActions,label,fn);
- if(guidedStep===0){action('Open survey / demo',()=>open.click());action('Continue to boundary',()=>goGuided(1))}
- if(guidedStep===1){action('Draw operational boundary',()=>{if(draft.length)return alert('Finish or cancel your drawing first.');classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')});action('Continue to measurements',()=>goGuided(2))}
+ if(guidedStep===0){action('Open survey / demo',()=>open.click());if(meta)action('Continue to verification',()=>goGuided(5))}
+ if(guidedStep===5){
+  guidedHint.textContent='Inspect the survey markers and record a decision before defining the boundary.';
+  action('Open Survey Verification',openVerification);
+  if(verification.decision)action('Continue to boundary',()=>goGuided(1));
+ }
+ if(guidedStep===1){if(!hasBoundary())action('Draw operational boundary',()=>{if(draft.length)return alert('Finish or cancel your drawing first.');classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')});action('Continue to measurements',()=>goGuided(2)).disabled=!hasBoundary()}
  if(guidedStep===2){action('Fill gaps',()=>{if(draft.length)return alert('Finish or cancel your current drawing first.');gapWorkspace()});action('Review measurements',()=>goGuided(3))}
  if(guidedStep===4){action('Generate PDF report',()=>$('report').click());action('Export CSV',()=>$('export').click());action('Export annotated map',()=>$('png').click());action('Back to review',()=>goGuided(3))}
  if(guidedStep===1||guidedStep===2)action('Cancel drawing',()=>$('cancel').click());
  if(meta)action('Save project',()=>$('save').click());
  guidedStatus.textContent=!meta?'No imagery loaded.':qa.conflict?'Alignment conflict — resolve in Advanced Mode.':features.length+' measured features. '+[...reconciliation.querySelectorAll('p')].map(p=>p.textContent).join(' · ');
  for(let i=0;i<stepButtons.length;i++){stepButtons[i].disabled=i>0&&!meta; if(i===guidedStep)stepButtons[i].setAttribute('aria-current','step');else stepButtons[i].removeAttribute('aria-current')}
- for(const b of tools.querySelectorAll('button'))b.classList.toggle('guided-tool',['Move map','Draw area','Measure line','Select / edit','Undo','Redo','Finish drawing','Fit map','Trace boundary'].includes(b.textContent));
+ for(const b of tools.querySelectorAll('button')){
+  const label=b.textContent.trim();
+  b.classList.toggle('guided-tool',['Move map','Undo','Redo','Fit map'].includes(label)||
+   ([1,2].includes(guidedStep)&&['Select / edit','Finish drawing','Draw area'].includes(label))||
+   (guidedStep===2&&['Measure line','Trace boundary'].includes(label)));
+ }
 }
 const guidedSchedule=schedule;schedule=function(){guidedSchedule();refreshGuided()};
 const guidedProps=props;props=function(){guidedProps();refreshGuided()};
-const guidedReadiness=readiness;readiness=function(){guidedReadiness();if(guided&&meta&&guidedStep===0)guidedStep=1;refreshGuided()};
-reviewNav.addEventListener('click',()=>{if(guided){guidedStep=review.hidden?2:3;refreshGuided()}});
+const guidedReadiness=readiness;readiness=function(){guidedReadiness();if(guided&&meta&&guidedStep===0)guidedStep=5;refreshGuided()};
+reviewNav.addEventListener('click',()=>{if(guided){guidedStep=review.hidden?(!verification.decision?5:hasBoundary()?2:1):3;refreshGuided()}});
 const guidedReport=btn(reviewTools,'Generate report',()=>goGuided(4));guidedReport.className='guided-review-report';
 guidedStyle.textContent+='body:not(.guided) .guided-review-report{display:none}';
 
@@ -1088,14 +1232,14 @@ body:not(.guided) .guided-extra-toggle{display:none!important}
 @media(max-width:760px){body.guided #guidedSteps button{min-width:90px;font-size:12px;gap:5px}body.guided #guidedSteps .guided-icon{width:17px;height:17px}}
 `;
 guidedStatus.id='guidedStatusVisual';
-stepButtons.forEach((b,i)=>decorateVisual(b,['folder','boundary','area','review','report'][i]));
+stepButtons.forEach((b,i)=>decorateVisual(b,['folder','boundary','area','review','report','check'][i]));
 const extraReview=btn(reviewTools,'More review tools',()=>{const on=reviewTools.classList.toggle('show-extra');extraReview.textContent=on?'Fewer review tools':'More review tools';extraReview.setAttribute('aria-expanded',String(on));decorateVisual(extraReview,'filter')});
 extraReview.className='guided-extra-toggle';extraReview.setAttribute('aria-expanded','false');decorateVisual(extraReview,'filter');
 const visualRefresh=refreshGuided;
 refreshGuided=function(){
  visualRefresh();
  if(!guided)return;
- stepButtons.forEach((b,i)=>{b.dataset.complete=String(i===0?!!meta:i===1?features.some(f=>f.type==='area'&&['Total operational land','Operational / occupied land','Site boundary','Total site extent'].includes(f.kind)):false)});
+ stepButtons.forEach((b,i)=>{b.dataset.complete=String(i===0?!!meta:i===1?hasBoundary():i===5?!!verification.decision:false)});
  for(const b of [...tools.querySelectorAll('button'),...guidedActions.querySelectorAll('button'),...reviewTools.querySelectorAll('button')]){
   const label=b.textContent.trim();if(visualKeys[label])decorateVisual(b,visualKeys[label]);
   if(['Continue to boundary','Continue to measurements','Review measurements','Generate PDF report','Generate report'].includes(label))b.dataset.primary='true';
@@ -1103,7 +1247,9 @@ refreshGuided=function(){
   if(['Group selected','Ungroup selected'].includes(label))b.dataset.group='true';
   if(['Select filtered classification','Select filtered rows','Fit preview','Undo','Redo'].includes(label)&&reviewTools.contains(b))b.dataset.extra='true';
  }
- if(meta&&!qa.conflict)guidedStatus.textContent=features.length+' measured features\\n'+[...reconciliation.querySelectorAll('p')].map(p=>p.textContent).join('\\n');
+ if(meta&&!qa.conflict)guidedStatus.textContent=guidedStep===5
+  ? verification.decision?.outcome || 'No verification decision recorded.'
+  : [verification.decision?.outcome, features.length+' measured features', ...[...reconciliation.querySelectorAll('p')].map(p=>p.textContent)].filter(Boolean).join('\n');
  reviewNav.textContent=review.hidden?'Review & Group':'Survey Workspace';
 };
 
@@ -1115,7 +1261,7 @@ function gapWorkspace(){
  const d=el('dialog','',document.body);d.style.cssText='width:min(950px,94vw);max-height:90vh;overflow:auto;background:#13243a;color:#ecf4ff;border:1px solid #519df1;border-radius:12px;padding:20px';
  el('h2','Fill gaps',d);const warning=el('p','Check all proposed boundaries and classifications against the aerial imagery before applying. Automatic geometry is not an accuracy certification.',d);warning.style.color='#fbbf24';
  const route=el('select','',d);route.add(new Option('Classify remaining land','classify'));route.add(new Option('Close a shared gap','close'));
- const body=el('div','',d), preview=el('canvas','',d);preview.width=850;preview.height=420;preview.style.cssText='width:100%;max-height:42vh;object-fit:contain;background:#091320';
+ const body=el('div','',d), preview=el('canvas','',d);preview.width=850;preview.height=420;preview.style.cssText='position:static;width:100%;height:auto;max-height:42vh;object-fit:contain;background:#091320';
  const status=el('p','Choose gaps and preview before applying.',d);
  const footer=el('div','',d);let plan=null;
  const apply=btn(footer,'Apply reviewed changes',()=>{if(!plan||JSON.stringify(features)!==baseline)return alert('Survey changed; reopen Fill gaps.');if(!confirm('Confirm you have visually checked the proposed alignment and classification?'))return;remember();if(plan.target){Object.assign(plan.target,plan.next[0])}else features.push(...plan.next);selected=-1;d.close();schedule();props();draw();});apply.disabled=true;
@@ -1149,7 +1295,7 @@ function gapWorkspace(){
 }
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.7.1b';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.0 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();

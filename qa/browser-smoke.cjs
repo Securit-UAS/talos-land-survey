@@ -15,6 +15,7 @@ async function run() {
     execFileSync('python3',[path.join(__dirname,'generate-synthetic-bng.py'),work]);
     browser = await chromium.launch({executablePath:process.env.TALOS_CHROMIUM,args:['--no-sandbox']});
     const context = await browser.newContext({viewport:{width:1440,height:900},acceptDownloads:true});
+    await context.addInitScript(()=>{try{localStorage.setItem('talos-interface','advanced')}catch{}});
     if(process.env.TALOS_BROWSER_ROUTES) await require(process.env.TALOS_BROWSER_ROUTES).routeDependencies(context);
     const page = await context.newPage();
     page.setDefaultTimeout(7000);
@@ -114,7 +115,12 @@ async function run() {
     await find(recon,/Unclassified: 7920\.00/);
     await find(recon,/Outside boundary: 1200\.00/);
     await classify('Grassland and landscaping');
-    await button('Fill remaining land').click();
+    await button('Fill gaps').click();
+    const gaps=page.getByRole('dialog');
+    await gaps.locator('select').nth(1).selectOption('Grassland and landscaping');
+    await button('Apply type to selected gaps',gaps).click();
+    await button('Preview selected gaps',gaps).click();
+    await button('Apply reviewed changes',gaps).click();
     await find(recon,/Unclassified: 0\.00/);
     await button('Undo',page.locator('#mapTools')).click();
     await find(recon,/Unclassified: 7920\.00/);
