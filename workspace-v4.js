@@ -896,7 +896,13 @@ $('report').onclick = () => {
     .notes { white-space:pre-wrap; }
     @media print { button { display:none; } body { margin:0; } }
   `;
-  const print = btn(d.body, 'Print / Save PDF', () => popup.print());
+  const print = d.createElement('button');
+  print.type = 'button'; print.textContent = 'Print / Save PDF';
+  print.style.cssText = 'padding:10px 18px;background:#13243a;color:white;border:0;border-radius:6px;cursor:pointer';
+  d.body.appendChild(print);
+  print.addEventListener('click', () => { popup.focus(); popup.print(); });
+  el('p', 'If the print dialog does not open, use Cmd+P (Mac) or Ctrl+P (Windows) in this report tab.', d.body).className='print-help';
+  style.textContent += '@media print {.print-help{display:none}}';
   const header = el('header', '', d.body);
   el('div', 'SECURIT GROUP · AERIAL INTELLIGENCE', header);
   el('h1', 'TALOS Land Survey', header);
@@ -946,6 +952,8 @@ $('report').onclick = () => {
       members.map(featureId).join(', '), formatTotals(groupMeasurements(members, measure))]);
   }
   classTotals(d.body);
+  d.close();
+  popup.focus();
   print.focus();
 };
 
