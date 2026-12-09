@@ -782,7 +782,7 @@ reviewCanvas.setAttribute('aria-label', 'Aerial imagery with selected features h
 el('h2', 'Selection tools', reviewTools);
 const selectionInfo = el('p', '', reviewTools);
 selectionInfo.setAttribute('aria-live', 'polite');
-const reviewSelection = new Set(), collapsedGroups = new Set();
+const reviewSelection = new Set(), collapsedGroups = new Set(), knownReviewGroups=new Set(), reviewHidden=new Set();
 const actions = el('div', '', reviewTools);
 actions.className = 'review-actions';
 const classFilter = options(actions, 'Select classification', [['', 'All classifications']]);
@@ -859,7 +859,7 @@ function toggleReview(on) {
   }
 }
 function reviewChosen() { return reviewEligible().filter(f => reviewSelection.has(f)); }
-function reviewEligible(){return reviewFiltered().filter(visible)}
+function reviewEligible(){return reviewFiltered().filter(f=>visible(f)&&!reviewHidden.has(f.reviewGroup||f))}
 function reviewFiltered() {
   const query = nameFilter.value.trim().toLowerCase();
   const list = features.filter(f => (!classFilter.value || f.kind === classFilter.value) &&
@@ -872,7 +872,7 @@ function reviewFiltered() {
   return sorts[sortOrder.value] ? list.sort(sorts[sortOrder.value]) : list;
 }
 [nameFilter, sortOrder].forEach(input => input.addEventListener('input', renderReview));
-classFilter.addEventListener('change',()=>{reviewSelection.clear();if(classFilter.value)for(const f of reviewEligible())reviewSelection.add(f);renderReview()});
+classFilter.addEventListener('change',()=>{reviewSelection.clear();if(classFilter.value)for(const f of reviewEligible())if(!f.reviewGroup&&!f.locked)reviewSelection.add(f);renderReview()});
 const groupName=labelled(actions,'Group name');
 let groupNameEdited=false;groupName.addEventListener('input',()=>{groupNameEdited=true});
 classFilter.addEventListener('change',()=>{groupNameEdited=false;updateReviewActions()});
@@ -935,12 +935,16 @@ const groupSelected=btn(reviewTools, 'Group selected', () => {
   if (!editableReview(list)) return;
   const name = groupName.value.trim();
   if (!name) return;
+  const existing=[...new Set(list.map(f=>f.reviewGroup).filter(Boolean))];
+  if(existing.some(id=>features.some(f=>f.reviewGroup===id&&!list.includes(f)))&&!confirm('Move only selected members out of their existing groups?'))return;
   remember();
   const id = crypto.randomUUID();
   for (const f of list) { f.reviewGroup = id; f.reviewGroupName = name; }
-  reviewSelection.clear();groupNameEdited=false;
+  collapsedGroups.add(id);knownReviewGroups.add(id);reviewSelection.clear();groupNameEdited=false;classFilter.value='';zoomSelection=false;
   refreshReview();
 });
+const autoGroup=btn(reviewTools,'Auto-group remaining',()=>{const pending=features.filter(f=>visible(f)&&!f.reviewGroup&&!f.locked&&!boundaryKinds.has(f.kind));const buckets=new Map();for(const f of pending){const key=JSON.stringify([f.kind,f.type]);if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(f)}const lists=[...buckets.values()].filter(a=>a.length>1);if(!lists.length||qa.conflict)return;remember();for(const list of lists){const id=crypto.randomUUID();for(const f of list){f.reviewGroup=id;f.reviewGroupName=f.kind}collapsedGroups.add(id);knownReviewGroups.add(id)}reviewSelection.clear();classFilter.value='';groupNameEdited=false;refreshReview()});
+btn(reviewTools,'Show all groups',()=>{reviewHidden.clear();renderReview()});
 const groupMap=btn(reviewTools,'Export selected map',()=>{const list=reviewChosen();if(list.length)exportMap(false,list)});
 btn(reviewTools, 'Ungroup selected', () => {
   const list = reviewChosen().filter(f => f.reviewGroup);
@@ -988,10 +992,23 @@ reviewCanvas.onpointerup=e=>{
 };
 const reviewUndo = btn(reviewTools, 'Undo', () => { restore(undoStack, redoStack); renderReview(); });
 const reviewRedo = btn(reviewTools, 'Redo', () => { restore(redoStack, undoStack); renderReview(); });
+const reviewAdvanced=el('details','',reviewTools);el('summary','Advanced review tools',reviewAdvanced);
+for(const control of [nameFilter,sortOrder,bulk,matching])reviewAdvanced.append(control.closest('label'));
+for(const control of [selectClass,selectMatching,groupMap,zoomBtn,reviewRedo])reviewAdvanced.append(control);
+matching.closest('label').style.display='';selectMatching.style.display='';
+reviewTools.insertBefore(actions,selectionInfo);reviewTools.insertBefore(groupSelected,selectionInfo.nextSibling);
+groupSelected.style.cssText='width:100%;background:#2563eb;color:white;font-weight:700;padding:12px';
+actions.style.cssText='display:grid;grid-template-columns:1fr;gap:8px';
 btn(reviewTools, 'Save project', () => $('save').click());
 function drawReview() {
-  const chosen = reviewChosen().filter(visible);
-  renderMap(reviewCanvas, chosen, {frame:zoomSelection&&chosen.length?chosen:operationalBoundaries(),view:reviewView,compass:true});
+  const chosen = reviewChosen().filter(f=>visible(f)&&!reviewHidden.has(f.reviewGroup||f));
+  const shown=features.filter(f=>visible(f)&&!reviewHidden.has(f.reviewGroup||f));
+  const frame=zoomSelection&&chosen.length?chosen:operationalBoundaries();
+  const projection=mapFrame(reviewCanvas,frame,reviewView);
+  renderMap(reviewCanvas,shown,{projection,compass:true});
+  const c=reviewCanvas.getContext('2d'),{angle,ratio,x,y}=projection;
+  const at=q=>orientedPixel(...pixel(q),angle).map((v,i)=>v*ratio+(i?y:x));
+  c.save();c.strokeStyle='#ffffff';c.lineWidth=3;c.setLineDash([5,3]);for(const f of chosen){c.beginPath();for(const ring of featureRings(f)){ring.forEach((q,i)=>i?c.lineTo(...at(q)):c.moveTo(...at(q)));if(f.type==='area')c.closePath()}if(f.type==='point')c.arc(...at(f.points[0]),8,0,Math.PI*2);c.stroke()}c.restore();
 }
 function reviewCheckbox(parent, label, list) {
   const check = el('input', '', parent);
@@ -1035,11 +1052,12 @@ function updateReviewActions() {
   bulk.disabled = !list.length || list.some(f => f.locked) || !!qa.conflict;
   zoomBtn.disabled = !list.some(visible);
   selectMatching.disabled=list.length!==1;
+  groupSelected.textContent=new Set(list.map(f=>f.reviewGroup).filter(Boolean)).size>1?'Merge selected groups':'Group selected';
   groupSelected.disabled=list.length<2||new Set(list.map(f=>f.type)).size>1||list.some(f=>f.locked)||!!qa.conflict;
   groupMap.disabled=!list.length||!!qa.conflict;
   reviewUndo.disabled = !undoStack.length;
   reviewRedo.disabled = !redoStack.length;
-  selectionInfo.textContent = list.length + ' selected · ' + formatTotals(groupMeasurements(list, measure)) + ' summed · Visible filtered results only';
+  selectionInfo.textContent = list.length + ' selected · ' + formatTotals(groupMeasurements(list, measure)) + ' summed · '+features.filter(f=>!f.reviewGroup&&!boundaryKinds.has(f.kind)).length+' ungrouped';
   if(new Set(list.map(f=>f.type)).size>1)selectionInfo.textContent+=' · Grouping requires one geometry type';
 }
 function renderReview() {
@@ -1067,6 +1085,7 @@ function renderReview() {
     if (rendered.has(id)) continue;
     rendered.add(id);
     const members = groups.get(id), row = el('tr', '', body);
+    if(!knownReviewGroups.has(id)){knownReviewGroups.add(id);collapsedGroups.add(id)}
     row.className = 'group-row';
     const name = members[0].reviewGroupName || 'Unnamed group';
     reviewCheckbox(el('td', '', row), 'Select group ' + name, members.filter(f=>eligible.has(f)));
@@ -1077,6 +1096,7 @@ function renderReview() {
       renderReview();
     });
     expand.setAttribute('aria-expanded', String(!collapsed));
+    btn(heading,reviewHidden.has(id)?'Show':'Hide',()=>{reviewHidden.has(id)?reviewHidden.delete(id):reviewHidden.add(id);renderReview()});
     btn(heading, 'Rename group', () => {
       if (!editableReview(members)) return;
       const next = prompt('Group name', name)?.trim();
@@ -2114,7 +2134,7 @@ function gapWorkspace(){
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.8 Beta — Human Acceptance Testing';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.9.0 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();
