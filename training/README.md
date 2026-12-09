@@ -14,6 +14,10 @@ The overlay starts at 609.6 × 609.6 mm. Drag it into position, rotate using the
 
 In V0.8.2 Beta, expand **Survey import summary** to check which files were read and how many markers were identified. Review & Group displays classified coverage within the operational boundary after exclusions. Overlaps count once toward completion and are flagged separately. Use **Classify remaining land** to preview and fill gaps.
 
+In V0.8.4 Beta, entering **Measure land** for the first time fits the operational boundary with padding. Sites with a clear dominant edge direction are aligned to it. The map toolbar rotates the view, resets grid north or fits the boundary again. The number field accepts degrees and applies on Enter or when you leave the field. The review map and exported maps display the chosen rotation. Save the project to retain the view.
+
+Hosted **Load Demo Data** packages can use **Skip Validation — Training Only** to practise drawing without repeating marker review. The full wizard remains available, and the skip appears in the report as a training limitation. To reopen a saved demo project with the skip control available for a fresh verification decision, first load its matching package through **Load Demo Data**, then reopen the project. A locally loaded package cannot expose the shortcut.
+
 The hosted demo discovers files by extension each time it loads. Replace the old files in the GitHub demo folder with one approved training package and wait for GitHub Pages to publish it. Mixed-case extensions and arbitrary names are supported for imagery, world files, control CSV, processing PDF and TALOS project files. The supported approval metadata convention is `Survey_Info.json`. Hosted packages always remain training data even when companion files contain approval information.
 
 1. Open TALOS Land Survey and choose **Load Demo Data**. Confirm the training banner and visible imagery.

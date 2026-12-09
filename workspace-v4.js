@@ -3,6 +3,10 @@
 let qa={},files={},fingerprint='',approval=null,busy=false,undoStack=[],redoStack=[],gesture=null;
 const emptyVerification=()=>({alignment:[],dimensions:[],baselines:[],decision:null});
 let verification=emptyVerification();
+let viewportPrepared=false;
+const skippedTraining='Skipped — Training Dataset';
+const skippedTrainingNotice='Validation skipped — Training dataset only';
+const verificationOutcome=()=>verification.decision?.outcome===skippedTraining?skippedTrainingNotice:verification.decision?.outcome;
 const el=(tag,txt,parent)=>{let e=document.createElement(tag);if(txt)e.textContent=txt;if(parent)parent.append(e);return e};
 const btn=(parent,label,fn)=>{let b=el('button',label,parent);b.type='button';b.onclick=fn;return b};
 const css=el('style','',document.head);css.textContent='dialog{background:#102030;color:#edf6ff;border:1px solid #50657e;border-radius:12px;padding:24px;width:min(560px,92vw)}dialog::backdrop{background:#000b}#ready{float:right;padding:10px;border-radius:6px;font-weight:bold}#properties{padding:10px;border:1px solid #50657e;border-radius:8px}#mapTools button.active{background:#26759b}#mapReadout{bottom:90px}#packageSummary{white-space:pre-wrap} @media print{#ready,#mapReadout,dialog{display:none!important}}';
@@ -25,6 +29,7 @@ function restore(stack,other){
   const state=JSON.parse(stack.pop());
   features=state.features;
   verification=state.verification;
+  readiness();
   hiddenKinds.clear();
   for(const kind of state.hiddenKinds)hiddenKinds.add(kind);
   selected=-1; draft=[]; cancelTrace(); schedule(); draw(); props();
@@ -43,6 +48,7 @@ function assign(id,f){let d=new DataTransfer();d.items.add(f);$(id).files=d.file
 const originalTiff=$('tiff').onchange,originalCsv=$('csv').onchange,originalTfw=$('tfw').onchange;
 let loadedTiff;
 function startProject(file) {
+  mapAngle=0;viewportPrepared=false;
   verification=emptyVerification();
   if(guided)guidedStep=0;
   qa={}; approval=null; fingerprint=''; files={tiff:file}; loadedTiff=file;
@@ -133,6 +139,7 @@ async function importPackage({manifest,project,...incoming},training){
   if(incoming.tfw){assign('tfw',incoming.tfw);await $('tfw').onchange()}
   if(meta===previousMap||!meta||!fingerprint)throw Error('Map could not be loaded: '+$('status').textContent);
   if(training){
+    qa.hostedDemo=true;
     qa.training='Hosted training data; independent validation not supplied';
     setSurveyDetails({...readSurveyDetails(),type:'training'});
   }
@@ -212,7 +219,7 @@ const oldFinish=finish;finish=function(){if(!meta||qa.conflict)return;const type
   if(!['area','line','point'].includes(type)||!validPoints(draft,type))return;
   if(type==='area'&&!validRing(draft)){showHint('Use at least three distinct vertices. Check that polygon edges do not cross.');return}
   if(type==='area'&&samePoint(draft[0],draft.at(-1)))draft.pop();remember();oldFinish();selected=features.length-1;mode('edit');selected=features.length-1;draw();props()};$('finish').onclick=finish;
-$('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),verification:{schema:1,observations:verification},view:{scale,ox,oy}},null,2)],{type:'application/json'}))};
+$('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),verification:{schema:1,observations:verification},view:{scale,ox,oy,mapAngle,viewportPrepared,width:canvas.width,height:canvas.height}},null,2)],{type:'application/json'}))};
 async function resume(file){let p=JSON.parse(await file.text());if(p.version!==3||!fingerprint||p.fingerprint!==fingerprint)throw Error('Saved project does not match this survey package');if(p.hiddenKinds!==undefined&&(!Array.isArray(p.hiddenKinds)||!p.hiddenKinds.every(k=>typeof k==='string')))throw Error('Invalid project layers');if(!Array.isArray(p.features)||!p.features.every(f=>f&&['area','line','point'].includes(f.type)&&typeof f.kind==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)&&validFeature(f)&&validHolePlacement(f)))throw Error('Invalid project geometry');
   if(!Array.isArray(p.gcps)||!p.gcps.every(g=>g&&typeof g.id==='string'&&validPoints([g.p],'point')))throw Error('Invalid project control points');
   const observations=p.verification?.observations;
@@ -221,11 +228,11 @@ async function resume(file){let p=JSON.parse(await file.text());if(p.version!==3
     observations.alignment.some(row=>!row || typeof row.id!=='string' || typeof row.status!=='string') ||
     (observations.decision!==null && typeof observations.decision?.outcome!=='string')))
     throw Error('Invalid survey verification records');
-  if(p.details?.type==='training')qa.training='Training project; independent validation not supplied';
+  if(p.details?.type==='training'||observations?.decision?.outcome===skippedTraining)qa.training='Training project; independent validation not supplied';
   verification=observations || emptyVerification();
   features=p.features; gcps=p.gcps; resetWorkspace();
   for(const kind of p.hiddenKinds||[])hiddenKinds.add(kind);
-  for(let k of ['site','operator','date'])$(k).value=p[k]||'';setSurveyDetails(p.details);savedState=projectState();readiness();if(p.view&&[p.view.scale,p.view.ox,p.view.oy].every(Number.isFinite)&&p.view.scale>0){({scale,ox,oy}=p.view)}selected=-1;draft=[];schedule();draw();props()}
+  for(let k of ['site','operator','date'])$(k).value=p[k]||'';setSurveyDetails(p.details);savedState=projectState();readiness();if(p.view&&[p.view.scale,p.view.ox,p.view.oy].every(Number.isFinite)&&p.view.scale>0){({scale,ox,oy}=p.view);mapAngle=Number.isFinite(p.view.mapAngle)?p.view.mapAngle:0;viewportPrepared=p.view.viewportPrepared===true;if(Number.isFinite(p.view.width))ox+=(canvas.width-p.view.width)/2;if(Number.isFinite(p.view.height))oy+=(canvas.height-p.view.height)/2}selected=-1;draft=[];schedule();draw();props()}
 $('project').onchange=async()=>{const input=$('project');try{if(input.files[0]&&allowReplace())await resume(input.files[0])}catch(e){alert(e.message)}finally{input.value=''}};
 
 const library=[['Total site extent','#ef4444'],['Operational / occupied land','#f97316'],['Client-supplied ownership boundary','#e2e8f0'],['Main building footprint','#2563eb'],['Ancillary building','#60a5fa'],['Temporary structure','#818cf8'],['Other permanent structure','#6366f1'],['Footpaths and pedestrian areas','#cbd5e1'],['Service yards and loading areas','#b45309'],['General hardstanding','#f59e0b'],['Unsurfaced tracks','#a16207'],['Maintained grassland','#4ade80'],['Rough grassland','#84cc16'],['Woodland','#166534'],['Scrub and vegetation','#65a30d'],['Formal gardens and planting','#a3e635'],['Agricultural land','#ca8a04'],['Bare ground','#a8a29e'],['Natural grass sports pitch','#10b981'],['Artificial sports pitch','#14b8a6'],['Playground','#fb923c'],['Outdoor courts','#f43f5e'],['Other recreational land','#2dd4bf'],['Standing water','#0ea5e9'],['Watercourse','#38bdf8'],['Drainage / attenuation basin','#0891b2'],['Wetland','#155e75'],['Cemetery and burial grounds','#7c3aed'],['Memorial gardens','#c084fc'],['Utilities and infrastructure','#eab308'],['Vacant or unused land','#78716c'],['Construction / development land','#b91c1c'],['Unclassified / requires review','#9ca3af'],['Hedge','#65a30d'],['Kerb','#cbd5e1'],['Drainage channel','#0891b2'],['Retaining wall','#a16207'],['Road centreline','#64748b'],['General distance','#ffffff']];
@@ -299,7 +306,7 @@ function reconcile(){reconciliation.replaceChildren();el('h2','Land reconciliati
 const oldSchedule4=schedule;schedule=function(){oldSchedule4();refreshLayers();reconcile();for(let [i,tr] of [...$('rows').children].entries()){let f=features[i];if(!f)continue;tr.cells[0].textContent=(f.name||f.kind)+' · '+f.kind;tr.cells[0].onclick=()=>{if(!visible(f)||(draft.length&&!confirm('Discard the unfinished drawing?')))return;mode('edit');selected=i;props();draw()};let b=tr.querySelector('button');if(b){b.disabled=!!f.locked;b.onclick=()=>deleteFeature(i)}if(f.hidden)btn(tr.cells[3],'Show feature',()=>{remember();f.hidden=false;schedule();draw()})}};
 const oldDraw4=draw;draw=function(clean=false){let all=features,sel=selected;try{features=all.filter(visible);selected=features.indexOf(all[sel]);oldDraw4(clean)}finally{features=all;selected=sel}if(clean||!meta)return;if($('show').checked)for(let g of gcps){let [x,y]=screen(g.p);ctx.strokeStyle=g.status==='Checkpoint'?'#38bdf8':g.status==='GCP'?'#4ade80':'#fbbf24';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-9,y);ctx.lineTo(x-3,y);ctx.moveTo(x+3,y);ctx.lineTo(x+9,y);ctx.moveTo(x,y-9);ctx.lineTo(x,y-3);ctx.moveTo(x,y+3);ctx.lineTo(x,y+9);ctx.stroke()}if(recon)for(let [k,c] of [['over','#ff334477'],['gaps','#fbbf2444'],['outside','#a855f777']])for(let p of recon[k]||[]){ctx.beginPath();for(let ring of p){ring.forEach((q,i)=>{let [x,y]=screen(q);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath()}ctx.fillStyle=c;ctx.fill('evenodd')}drawFeedback()};
 ready.style.cursor='pointer';ready.onclick=()=>{advanced.open=true;advanced.scrollIntoView({block:'nearest'})};
-btn(advanced,'Verify control target',()=>{if(!meta||!gcps.length)return alert('Load survey control first');let id=prompt('Control point ID',gcps[0].id);let g=gcps.find(x=>x.id===id);if(!g)return;mode('pan');verifyPoint=g;scale=Math.min(20,Math.max(scale,4));let q=pixel(g.p);ox=canvas.width/2-q[0]*scale;oy=canvas.height/2-q[1]*scale;draw();alert('Click the centre of the physical target. This records a check, not a map correction.')});
+btn(advanced,'Verify control target',()=>{if(!meta||!gcps.length)return alert('Load survey control first');let id=prompt('Control point ID',gcps[0].id);let g=gcps.find(x=>x.id===id);if(!g)return;mode('pan');verifyPoint=g;scale=Math.min(20,Math.max(scale,4));let q=orientedPixel(...pixel(g.p));ox=canvas.width/2-q[0]*scale;oy=canvas.height/2-q[1]*scale;draw();alert('Click the centre of the physical target. This records a check, not a map correction.')});
 function deleteFeature(index){
   if(qa.conflict||!features[index]||features[index].locked||!confirm('Delete feature?'))return;
   remember(); features.splice(index,1); selected=-1; schedule(); props(); draw();
@@ -846,7 +853,7 @@ const reviewRedo = btn(reviewTools, 'Redo', () => { restore(redoStack, undoStack
 btn(reviewTools, 'Save project', () => $('save').click());
 function drawReview() {
   const chosen = reviewChosen().filter(visible);
-  renderMap(reviewCanvas, chosen, {zoom:zoomSelection});
+  renderMap(reviewCanvas, chosen, {zoom:zoomSelection,compass:true});
 }
 function reviewCheckbox(parent, label, list) {
   const check = el('input', '', parent);
@@ -941,16 +948,18 @@ function renderReview() {
   drawReview();
 }
 
-function renderMap(target, list, {zoom=false, annotated=false, currentView=false} = {}) {
+function renderMap(target, list, {zoom=false, annotated=false, currentView=false,compass=false} = {}) {
   const c = target.getContext('2d'), w = target.width, h = target.height;
   c.clearRect(0, 0, w, h);
   if (!raster || !meta) return;
-  const z = Math.min(w / meta.w, h / meta.h);
-  let ratio = z, center = [meta.w / 2, meta.h / 2];
+  const rasterCorners=[[0,0],[meta.w,0],[meta.w,meta.h],[0,meta.h]].map(p=>orientedPixel(...p));
+  const xs=rasterCorners.map(p=>p[0]),ys=rasterCorners.map(p=>p[1]);
+  const z = Math.min(w / (Math.max(...xs)-Math.min(...xs)), h / (Math.max(...ys)-Math.min(...ys)));
+  let ratio = z, center = orientedPixel(meta.w / 2, meta.h / 2);
   if (zoom && list.length) {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const f of list) for (const point of f.points) {
-      const [x,y] = pixel(point);
+      const [x,y] = orientedPixel(...pixel(point));
       minX = Math.min(minX,x); minY = Math.min(minY,y);
       maxX = Math.max(maxX,x); maxY = Math.max(maxY,y);
     }
@@ -962,8 +971,9 @@ function renderMap(target, list, {zoom=false, annotated=false, currentView=false
     center = [(canvas.width / 2 - ox) / scale, (canvas.height / 2 - oy) / scale];
   }
   const x = w / 2 - center[0] * ratio, y = h / 2 - center[1] * ratio;
-  const at = point => pixel(point).map((value, i) => value * ratio + (i ? y : x));
-  c.drawImage(raster, x, y, meta.w * ratio, meta.h * ratio);
+  const at = point => orientedPixel(...pixel(point)).map((value, i) => value * ratio + (i ? y : x));
+  paintRaster(c,raster,0,0,meta.w,meta.h,ratio,x,y);
+  if(currentView&&detail?.meta===meta)paintRaster(c,detail.canvas,detail.x,detail.y,detail.w,detail.h,ratio,x,y);
   if (annotated && recon) for (const [key, color] of [['over','#ff334477'],['gaps','#fbbf2444'],['outside','#a855f777']]) {
     for (const rings of recon[key] || []) {
       c.beginPath();
@@ -987,11 +997,11 @@ function renderMap(target, list, {zoom=false, annotated=false, currentView=false
     c.lineWidth = 3;
     c.stroke();
   }
-  if (!annotated) return;
+  if (!annotated&&!currentView&&!compass) return;
   c.font = 'bold 15px system-ui';
   c.lineJoin = 'round';
   const labels = [];
-  for (const f of list) {
+  for (const f of annotated?list:[]) {
     const [px,py] = at(f.points[0]);
     if (px < 0 || py < 0 || px >= w || py >= h) continue;
     const label = featureId(f), lx = Math.min(px + 6, w - 58);
@@ -1005,8 +1015,9 @@ function renderMap(target, list, {zoom=false, annotated=false, currentView=false
   c.fillStyle = '#091320';
   c.fillRect(12,12,48,58);
   c.fillStyle = 'white';
-  c.fillText('↑',28,34);
-  c.fillText('N',29,55);
+  c.save();c.translate(36,38);c.rotate(mapAngle);
+  c.beginPath();c.moveTo(0,-13);c.lineTo(-5,3);c.lineTo(0,0);c.lineTo(5,3);c.closePath();c.fill();
+  c.restore();c.fillText('N',30,64);
   const metresPerPixel = Math.abs(meta.dx) / ratio;
   const maxLength = Math.min(140,w/4) * metresPerPixel;
   const power = 10 ** Math.floor(Math.log10(maxLength));
@@ -1027,7 +1038,7 @@ function exportMap(clean) {
     const c = output.getContext('2d');
     c.fillStyle = '#805b12'; c.fillRect(0,output.height-28,output.width,28);
     c.font = 'bold 13px system-ui'; c.fillStyle = 'white';
-    c.fillText(trainingMark,12,output.height-9);
+    c.fillText(trainingMark+(verification.decision?.outcome===skippedTraining?' · '+skippedTrainingNotice:''),12,output.height-9,output.width-24);
   }
   output.toBlob(blob => { if (blob) download(clean ? 'clean-map.png' : 'annotated-map.png', blob); });
 }
@@ -1037,10 +1048,10 @@ $('export').onclick = () => {
   if (!meta) return alert('Load a survey first.');
   const details = readSurveyDetails();
   const common = [$('site').value, surveyTypes[details.type], $('date').value, $('operator').value,
-    ...Object.keys(surveyFields).map(k => k === 'reviewStatus' ? reviewStatus(details) : details[k]), isTraining() ? trainingMark : ''];
+    ...Object.keys(surveyFields).map(k => k === 'reviewStatus' ? reviewStatus(details) : details[k]), isTraining() ? trainingMark : '',verificationOutcome()||''];
   const rows = [
     ['Feature ID', 'Feature name', 'Classification', 'Type', 'Measurement', 'Unit', 'Easting', 'Northing',
-      'Group ID','Group name','Surface material','Site','Survey type','Survey date','Operator',...Object.values(surveyFields),'Training notice'],
+      'Group ID','Group name','Surface material','Site','Survey type','Survey date','Operator',...Object.values(surveyFields),'Training notice','Verification outcome'],
     ...features.map(f => [
       featureId(f), f.name || f.kind, f.kind, f.type, f.type === 'point' ? '' : Number(measure(f).toFixed(3)),
       f.type === 'area' ? 'm²' : 'm', ...(f.type === 'point' ? f.points[0] : ['', '']),
@@ -1098,7 +1109,7 @@ $('report').onclick = () => {
   }
   el('h2', 'Survey Verification', d.body);
   const decision=verification.decision;
-  el('p', decision ? [decision.outcome, decision.notes, decision.operator, decision.recordedAt].filter(Boolean).join(' · ') : 'No verification decision recorded.', d.body);
+  el('p', decision ? [verificationOutcome(), decision.notes, decision.operator, decision.recordedAt].filter(Boolean).join(' · ') : 'No verification decision recorded.', d.body);
   el('p', 'Visual marker checks do not quantify absolute positional accuracy.', d.body);
   for(const row of verification.alignment){
     el('p', [row.id,row.classification,row.status,row.notes,row.operator,row.recordedAt].filter(Boolean).join(' · '),d.body);
@@ -1183,6 +1194,90 @@ const stepButtons=[];
 stepOrder.forEach((step,index)=>{stepButtons[step]=btn(guidedSteps,(index+1)+'. '+stepNames[step],()=>goGuided(step))});
 const guidedTitle=el('h2','',guidedPanel),guidedHint=el('p','',guidedPanel),guidedActions=el('div','',guidedPanel),guidedStatus=el('p','',guidedPanel);
 const hasBoundary=()=>features.some(f=>f.type==='area'&&boundaryKinds.has(f.kind)&&f.kind!=='Client-supplied ownership boundary');
+function operationalBoundaries(){
+ const areas=features.filter(f=>f.type==='area');
+ const operational=areas.filter(f=>['Total operational land','Operational / occupied land'].includes(f.kind));
+ return operational.length?operational:areas.filter(f=>['Total site extent','Site boundary'].includes(f.kind));
+}
+function fitOperational(){
+ const points=operationalBoundaries().flatMap(f=>f.points);
+ if(points.length)fitOriented(points.map(pixel),.8);
+}
+function siteAngle(){
+ const boundaries=operationalBoundaries();
+ let x=0,y=0,length=0;
+ for(const {points} of boundaries)for(let i=0;i<points.length;i++){
+  const a=points[i],b=points[(i+1)%points.length],dx=b[0]-a[0],dy=a[1]-b[1];
+  const edgeLength=Math.hypot(dx,dy),theta=4*Math.atan2(dy,dx);
+  x+=edgeLength*Math.cos(theta);y+=edgeLength*Math.sin(theta);length+=edgeLength;
+ }
+ if(!length||Math.hypot(x,y)<.35*length)return 0;
+ const angle=-Math.atan2(y,x)/4;
+ const points=boundaries.flatMap(f=>f.points).map(pixel);
+ const score=a=>{
+  const [l,t,r,b]=points.reduce(([l,t,r,b],p)=>{
+   const [u,v]=orientedPixel(...p,a);
+   return [Math.min(l,u),Math.min(t,v),Math.max(r,u),Math.max(b,v)];
+  },[Infinity,Infinity,-Infinity,-Infinity]);
+  return Math.min(canvas.width/(r-l),canvas.height/(b-t));
+ };
+ const alternate=angle+(angle>0?-1:1)*Math.PI/2;
+ return score(alternate)>score(angle)*1.15?alternate:angle;
+}
+const orientation=el('div','',stage);orientation.id='map-orientation';
+orientation.setAttribute('role','group');orientation.setAttribute('aria-label','Map orientation controls');
+const compassArrow=el('span','↑',orientation);compassArrow.setAttribute('aria-hidden','true');
+const angleLabel=el('span','',orientation);
+function updateOrientation(){
+ const degrees=Math.round(mapAngle*180/Math.PI);
+ orientation.hidden=!meta;
+ compassArrow.style.transform='rotate('+mapAngle+'rad)';
+ angleLabel.textContent='Grid N · '+degrees+'°';
+ if(document.activeElement!==angleInput)angleInput.value=degrees;
+}
+function rotateViewport(angle){
+ if(!meta||!Number.isFinite(angle))return;
+ const center=world(canvas.width/2,canvas.height/2);
+ mapAngle=Math.atan2(Math.sin(angle),Math.cos(angle));
+ const [x,y]=orientedPixel(...pixel(center));
+ ox=canvas.width/2-x*scale;oy=canvas.height/2-y*scale;
+ draw();
+}
+function orientButton(icon,label,action){
+ const button=btn(orientation,icon,action);button.title=label;button.setAttribute('aria-label',label);return button;
+}
+orientButton('↶','Rotate map left',()=>rotateViewport(mapAngle-Math.PI/12));
+orientButton('↷','Rotate map right',()=>rotateViewport(mapAngle+Math.PI/12));
+const angleInput=el('input','',orientation);angleInput.type='number';angleInput.min='-180';angleInput.max='180';angleInput.step='any';
+angleInput.title='Manual map rotation (degrees)';angleInput.setAttribute('aria-label',angleInput.title);
+angleInput.onchange=()=>{if(angleInput.value!==''&&angleInput.validity.valid)rotateViewport(angleInput.valueAsNumber*Math.PI/180)};
+angleInput.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();angleInput.onchange()}};
+orientButton('◇','Automatically align to site',()=>{if(hasBoundary()){rotateViewport(siteAngle());fitOperational()}});
+orientButton('N','Reset to north up',()=>rotateViewport(0));
+orientButton('▣','Fit operational boundary',fitOperational);
+guidedStyle.textContent+=`
+#map-orientation{position:absolute;z-index:3;right:10px;bottom:10px;background:#0b1b2ded;padding:4px 6px;border-radius:8px;display:flex;align-items:center;gap:3px;flex-wrap:wrap;max-width:95%}
+#map-orientation[hidden]{display:none}
+#map-orientation input{width:64px}
+#map-orientation span:first-child{display:inline-block;font-size:22px;color:#73eaff}
+#map-orientation button{min-width:33px;margin:0}
+.skip-training{background:#51380d!important;border-color:#fbbf24!important;color:#ffe4a2}
+`;
+const drawWithOrientation=draw;
+draw=function(clean=false){drawWithOrientation(clean);updateOrientation()};
+function trainingSkip(parent,operator,dialog){
+ if(!qa.hostedDemo||qa.conflict||verification.decision?.outcome===skippedTraining)return;
+ const button=btn(parent,'Skip Validation — Training Only',()=>{
+  if(!qa.hostedDemo||qa.conflict)return;
+  remember();
+  const name=operator?.value.trim()||verification.operator||$('operator').value.trim();
+  verification.decision={outcome:skippedTraining,operator:name,recordedAt:new Date().toISOString()};
+  if(dialog)dialog.close();
+  readiness();goGuided(1);
+ });
+ button.className='skip-training';
+ const icon=el('span','⚠ ',button);icon.setAttribute('aria-hidden','true');button.prepend(icon);
+}
 const verificationNav=btn(document.querySelector('header'),'Survey Verification',()=>openVerification());
 verificationNav.id='advancedVerification';
 guidedStyle.textContent+=`
@@ -1217,6 +1312,7 @@ function openVerificationWizard(){
  const summary=el('details','',d);el('summary','Survey import summary',summary);
  importOverview(summary);
  const operator=labelled(d,'Operator');operator.value=verification.operator||$('operator').value;
+ trainingSkip(d,operator,d);
  const body=el('section','',d),feedback=el('p','',d);feedback.setAttribute('role','status');
  let index=markers.findIndex(g=>!observation(g));
  if(index<0)index=markers.length;
@@ -1422,9 +1518,14 @@ function goGuided(i){
  if(i===2&&!hasBoundary()){goGuided(1);return}
  if(i===3){if(review.hidden)toggleReview(true);if(review.hidden)return}
  else if(!review.hidden)toggleReview(false);
+ const from=guidedStep;
  guidedStep=i;
  if(i===1&&!qa.conflict&&!hasBoundary()){classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')}
  if(i===2&&!qa.conflict){if(boundaryKinds.has(classSelect.value)){classSelect.value='Grassland and landscaping';classSelect.dispatchEvent(new Event('change'))}mode(classGroups['Linear features'].includes(classSelect.value)?'line':'area')}
+ if(i===2&&from!==2&&!viewportPrepared){
+  viewportPrepared=true;
+  resize();mapAngle=siteAngle();fitOperational();
+ }
  refreshGuided();
  if(i===5)openVerificationWizard();
 }
@@ -1451,6 +1552,7 @@ function refreshGuided(){
  if(guidedStep===5){
   guidedHint.textContent='Inspect the survey markers and record a decision before defining the boundary.';
   action('Open Survey Verification',openVerification);
+  trainingSkip(guidedActions);
   if(verification.decision)action('Continue to boundary',()=>goGuided(1));
  }
  if(guidedStep===1){if(!hasBoundary())action('Draw operational boundary',()=>{if(draft.length)return alert('Finish or cancel your drawing first.');classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')});action('Continue to measurements',()=>goGuided(2)).disabled=!hasBoundary()}
@@ -1477,6 +1579,7 @@ const overviewDetails=el('details','',advanced);el('summary','Survey import summ
 const overviewContent=el('div','',overviewDetails);
 const guidedReadiness=readiness;readiness=function(){
  guidedReadiness();
+ if(verification.decision?.outcome===skippedTraining)ready.textContent+=' · '+skippedTrainingNotice;
  overviewContent.replaceChildren();
  if(meta)importOverview(overviewContent);
  if(guided&&meta&&guidedStep===0)guidedStep=5;
@@ -1564,8 +1667,8 @@ refreshGuided=function(){
   if(['Select filtered classification','Select filtered rows','Fit preview','Undo','Redo'].includes(label)&&reviewTools.contains(b))b.dataset.extra='true';
  }
  if(meta&&!qa.conflict)guidedStatus.textContent=guidedStep===5
-  ? verification.decision?.outcome || 'No verification decision recorded.'
-  : [verification.decision?.outcome, features.length+' measured features', ...[...reconciliation.querySelectorAll('p')].map(p=>p.textContent)].filter(Boolean).join('\n');
+  ? verificationOutcome() || 'No verification decision recorded.'
+  : [verificationOutcome(), features.length+' measured features', ...[...reconciliation.querySelectorAll('p')].map(p=>p.textContent)].filter(Boolean).join('\n');
  reviewNav.textContent=review.hidden?'Review & Group':'Survey Workspace';
 };
 
@@ -1612,7 +1715,7 @@ function gapWorkspace(){
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint&&guidedStep===5&&!verification.decision)openVerificationWizard()});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.3 Beta — Human Acceptance Testing';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.4 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();
