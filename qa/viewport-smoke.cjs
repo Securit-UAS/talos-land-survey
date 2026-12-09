@@ -46,6 +46,16 @@ async function run(){
   assert.ok(Math.abs(fitted.angle-Math.PI/6)<.03);
   assert.ok(Math.abs(fitted.area-648)<12);
   const angle=page.getByRole('spinbutton',{name:'Manual map rotation (degrees)'});
+  async function dragMidpoint(i,offset){
+   const [from,to]=await page.evaluate(({i,offset})=>{
+    const ring=features[0].points,a=screen(ring[i]),b=screen(ring[(i+1)%ring.length]);
+    const x=(a[0]+b[0])/2,y=(a[1]+b[1])/2,dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+    return [[x,y],[x+dy/len*offset,y-dx/len*offset]];
+   },{i,offset});
+   const box=await page.locator('#map').boundingBox();
+   await page.mouse.move(box.x+from[0],box.y+from[1]);await page.mouse.down();
+   await page.mouse.move(box.x+to[0],box.y+to[1],{steps:4});await page.mouse.up();
+  }
   for(const degrees of [30,45,90,-37.5]){
    await angle.fill(String(degrees));await angle.press('Enter');
    const state=await page.evaluate(()=>{
@@ -55,6 +65,14 @@ async function run(){
    assert.ok(Math.abs(state.angle-degrees*Math.PI/180)<1e-10,JSON.stringify({degrees,...state}));
    assert.ok(state.error<1e-8);
    assert.equal(state.area,fitted.area);
+   await button('Fit operational boundary').click();
+   await button('Edit Operational Boundary').click();
+   const before=await page.evaluate(()=>({scale,ox,oy,mapAngle}));
+   await dragMidpoint(1,22);
+   assert.equal(await page.evaluate(()=>features[0].points.length),5);
+   await button('Cancel boundary changes').click();
+   assert.equal(await page.evaluate(()=>features[0].points.length),4);
+   assert.deepEqual(await page.evaluate(()=>({scale,ox,oy,mapAngle})),before);
   }
   await button('Rotate map right').click();
   await button('Rotate map left').click();
@@ -63,6 +81,36 @@ async function run(){
   await button('Automatically align to site').click();
   await button('Fit operational boundary').click();
   await angle.fill('45');await angle.press('Enter');
+  await button('Edit Operational Boundary').click();
+  const midpoint=await page.evaluate(()=>{
+   const [,a,b]=features[0].points;
+   return [(a[0]+b[0])/2,(a[1]+b[1])/2];
+  });
+  await clickPoint(midpoint);
+  assert.equal(await page.evaluate(()=>features[0].points.length),4);
+  await dragMidpoint(1,-22);
+  await dragMidpoint(1,-16);
+  assert.equal(await page.evaluate(()=>features[0].points.length),6);
+  await button('Undo boundary step').click();
+  assert.equal(await page.evaluate(()=>features[0].points.length),5);
+  await button('Redo boundary step').click();
+  await button('Confirm boundary changes').click();
+  assert.ok(await page.evaluate(()=>measure(features[0]))>fitted.area);
+  assert.equal(await page.locator('#mode').inputValue(),'area');
+  await page.locator('#mapTools').getByRole('button',{name:'Undo',exact:true}).click();
+  assert.equal(await page.evaluate(()=>features[0].points.length),5);
+  await page.locator('#mapTools').getByRole('button',{name:'Redo',exact:true}).click();
+  assert.equal(await page.evaluate(()=>features[0].points.length),6);
+  await button('Edit Operational Boundary').click();
+  const fromVertex=await page.evaluate(()=>screen(features[0].points[2]));
+  const mapBox=await page.locator('#map').boundingBox();
+  await page.mouse.move(mapBox.x+fromVertex[0],mapBox.y+fromVertex[1]);await page.mouse.down();
+  await page.mouse.move(mapBox.x+fromVertex[0]+8,mapBox.y+fromVertex[1]-5,{steps:4});await page.mouse.up();
+  assert.notDeepEqual(await page.evaluate(()=>screen(features[0].points[2])),fromVertex);
+  await clickPoint(await page.evaluate(()=>features[0].points[2]));
+  await button('Delete selected vertex').click();
+  await button('Confirm boundary changes').click();
+  assert.equal(await page.evaluate(()=>features[0].points.length),5);
   await button('Review & Group').click();
   await page.locator('#measurement-review').waitFor();
   assert.equal(await page.evaluate(()=>mapAngle),Math.PI/4);
@@ -71,6 +119,7 @@ async function run(){
   await button('Save project').click();
   const project=JSON.parse(await fs.readFile(await (await download).path(),'utf8'));
   assert.equal(project.view.mapAngle,Math.PI/4);
+  assert.equal(project.features[0].points.length,5);
   assert.equal(project.details.type,'training');
   assert.equal(project.verification.observations.decision.outcome,'Skipped — Training Dataset');
   assert.deepEqual(project.verification.observations.alignment,[]);

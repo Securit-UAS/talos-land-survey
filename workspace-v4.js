@@ -4,6 +4,7 @@ let qa={},files={},fingerprint='',approval=null,busy=false,undoStack=[],redoStac
 const emptyVerification=()=>({alignment:[],dimensions:[],baselines:[],decision:null});
 let verification=emptyVerification();
 let viewportPrepared=false;
+let boundaryEdit=null,pickedVertex=null,hoveredHandle=null;
 const skippedTraining='Skipped — Training Dataset';
 const skippedTrainingNotice='Validation skipped — Training dataset only';
 const verificationOutcome=()=>verification.decision?.outcome===skippedTraining?skippedTrainingNotice:verification.decision?.outcome;
@@ -20,7 +21,7 @@ const projectState=()=>JSON.stringify({
   geometry:snapshot(), gcps, site:$('site').value, operator:$('operator').value,
   date:$('date').value, details:readSurveyDetails()
 });
-const hasChanges=()=>!!draft.length||projectState()!==savedState;
+const hasChanges=()=>!!boundaryEdit||!!draft.length||projectState()!==savedState;
 const allowReplace=()=>!hasChanges()||confirm('Replace the current survey and discard unsaved changes?');
 function remember(){undoStack.push(snapshot());if(undoStack.length>100)undoStack.shift();redoStack=[]}
 function restore(stack,other){
@@ -212,8 +213,8 @@ function hit(p,f){
   return rings.some(ring=>ring.some((q,i)=>
     (i+1<ring.length||f.type==='area')&&projectEdge(p,q,ring[(i+1)%ring.length]).distance<9));
 }
-const prevDraw=draw;draw=function(clean=false){prevDraw(clean);if(clean||!meta)return;for(let f of features){let p=screen(f.points[0]);ctx.font='bold 13px system-ui';ctx.strokeStyle='#000';ctx.lineWidth=4;let label=f.name||f.kind;ctx.strokeText(label,p[0]+8,p[1]+16);ctx.fillStyle='white';ctx.fillText(label,p[0]+8,p[1]+16)}let f=features[selected];if(f&&!f.locked)for(let p of featureRings(f).flat()){let [x,y]=screen(p);ctx.fillStyle='white';ctx.strokeStyle=f.color;ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();ctx.stroke()}};
-function mode(m){cancelTrace();hover=null;$('mode').value=m;draft=[];selected=-1;for(let b of tools.querySelectorAll('button'))b.classList.toggle('active',b.dataset.mode===m);draw();props()}
+const prevDraw=draw;draw=function(clean=false){prevDraw(clean);if(clean||!meta)return;for(let f of features){let p=screen(f.points[0]);ctx.font='bold 13px system-ui';ctx.strokeStyle='#000';ctx.lineWidth=4;let label=f.name||f.kind;ctx.strokeText(label,p[0]+8,p[1]+16);ctx.fillStyle='white';ctx.fillText(label,p[0]+8,p[1]+16)}};
+function mode(m){cancelTrace();pickedVertex=null;hoveredHandle=null;canvas.style.cursor='';hover=null;$('mode').value=m;draft=[];selected=-1;for(let b of tools.querySelectorAll('button'))b.classList.toggle('active',b.dataset.mode===m);draw();props()}
 tools.replaceChildren();for(let [label,m] of [['Move map','pan'],['Draw area','area'],['Measure line','line'],['Point','point'],['Select / edit','edit']]){let b=btn(tools,label,()=>{if(!draft.length||$('mode').value===m||confirm('Discard the unfinished drawing?')){if($('mode').value!==m)mode(m)}});b.dataset.mode=m}btn(tools,'Undo',()=>draft.length?(draft.pop(),draw()):restore(undoStack,redoStack));btn(tools,'Redo',()=>{if(!draft.length)restore(redoStack,undoStack)});btn(tools,'Finish drawing',()=>finish());btn(tools,'Fit map',fit);
 const oldFinish=finish;finish=function(){if(!meta||qa.conflict)return;const type=$('mode').value;
   if(!['area','line','point'].includes(type)||!validPoints(draft,type))return;
@@ -257,6 +258,88 @@ function projectEdge(p,a,b){
   const t=length?Math.max(0,Math.min(1,((p[0]-u[0])*dx+(p[1]-u[1])*dy)/length)):0;
   return {t,p:[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])],
     distance:Math.hypot(p[0]-u[0]-t*dx,p[1]-u[1]-t*dy)};
+}
+function editableFeature(){
+  const f=features[selected];
+  if(!f||!visible(f)||qa.conflict||$('mode').value!=='edit')return null;
+  if(guided&&guidedStep===2&&boundaryKinds.has(f.kind)&&boundaryEdit?.feature!==f)return null;
+  return f;
+}
+function eachEditHandle(f,visit){
+  featureRings(f).forEach((ring,part)=>{
+    for(let i=0;i<ring.length;i++){
+      const point=ring[i];
+      visit(point,i,part,false);
+      if(f.type==='area'||(f.type==='line'&&i+1<ring.length)){
+        const next=ring[(i+1)%ring.length];
+        visit([(point[0]+next[0])/2,(point[1]+next[1])/2],i,part,true);
+      }
+    }
+  });
+}
+function sameEditHandle(a,b){
+  return a===b||!!(a&&b&&a.f===b.f&&a.part===b.part&&a.i===b.i&&a.midpoint===b.midpoint);
+}
+function nearestEditHandle(p){
+  const f=editableFeature();
+  if(!f||f.locked)return null;
+  let vertex=null,midpoint=null;
+  eachEditHandle(f,(point,i,part,mid)=>{
+    const d=distance(p,screen(point));
+    if(d>(mid?13:10))return;
+    const hit={f,part,i,midpoint:mid,d};
+    if(mid){if(!midpoint||d<midpoint.d)midpoint=hit}
+    else if(!vertex||d<vertex.d)vertex=hit;
+  });
+  return vertex&&(!midpoint||vertex.d<=midpoint.d)?vertex:midpoint;
+}
+function editedRing(handle,operation,target){
+  const ring=featureRings(handle.f)[handle.part].slice();
+  if(operation==='insert')ring.splice(handle.i+1,0,target);
+  else if(operation==='delete')ring.splice(handle.i,1);
+  else ring[handle.i]=target;
+  return ring;
+}
+function geometryWithRing(f,part,ring){
+  if(!part)return {...f,points:ring};
+  return {...f,holes:f.holes.map((existing,i)=>i===part-1?ring:existing)};
+}
+function ringsTouch(a,b){
+  const side=(p,q,r)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+  for(let i=0;i<a.length;i++)for(let j=0;j<b.length;j++){
+    const p=a[i],q=a[(i+1)%a.length],r=b[j],s=b[(j+1)%b.length];
+    if([0,1].some(k=>Math.max(p[k],q[k])<Math.min(r[k],s[k])||Math.max(r[k],s[k])<Math.min(p[k],q[k])))continue;
+    if(side(p,q,r)*side(p,q,s)<=0&&side(r,s,p)*side(r,s,q)<=0)return true;
+  }
+  return false;
+}
+function validEditedGeometry(f){
+  if(featureRings(f).some(ring=>ring.some((point,i)=>i>0&&samePoint(point,ring[i-1]))))return false;
+  if(f.type==='area'&&featureRings(f).some(ring=>ring.length&&samePoint(ring[0],ring.at(-1))))return false;
+  if(!validFeature(f)||!validHolePlacement(f))return false;
+  return !f.holes?.some((hole,i)=>ringsTouch(hole,f.points)||f.holes.slice(0,i).some(other=>ringsTouch(hole,other)));
+}
+function recordGeometryStep(){
+  if(!boundaryEdit){remember();return}
+  boundaryEdit.undo.push(snapshot());
+  if(boundaryEdit.undo.length>99)boundaryEdit.undo.shift();
+  boundaryEdit.redo=[];
+}
+function applyVertexEdit(handle,operation,target){
+  const f=editableFeature();
+  if(!handle||handle.f!==f||f.locked)return;
+  if(operation==='delete'&&f.type==='point')return showHint('Use Delete feature for a point measurement.');
+  const ring=editedRing(handle,operation,target);
+  const candidate=geometryWithRing(f,handle.part,ring);
+  if(!validEditedGeometry(candidate))return showHint('Edit rejected. Keep valid, non-crossing geometry and holes.');
+  if(operation==='move'&&samePoint(featureRings(f)[handle.part][handle.i],target))return;
+  recordGeometryStep();
+  f.points=candidate.points;
+  if(candidate.holes)f.holes=candidate.holes;
+  pickedVertex=operation==='delete'?null:{...handle,i:handle.i+(operation==='insert'?1:0),midpoint:false};
+  hoveredHandle=null;
+  if(!boundaryEdit){schedule();props()}
+  draw();
 }
 function snapTarget(p,exclude){
   if(!snapping)return null;
@@ -422,15 +505,7 @@ function traceClick(p,longer){
 canvas.onpointerdown=e=>{
   if(!meta||e.button!==0)return;
   const p=[e.offsetX,e.offsetY];
-  gesture={p,ox,oy,moved:false,edit:null};
-  const f=features[selected];
-  if(!qa.conflict&&$('mode').value==='edit'&&f&&visible(f)&&!f.locked){
-    let nearest=12;
-    for(const ring of featureRings(f))for(let i=0;i<ring.length;i++){
-      const d=distance(p,screen(ring[i]));
-      if(d<nearest){nearest=d;gesture.edit={f,ring,i,original:ring[i]}}
-    }
-  }
+  gesture={p,ox,oy,moved:false,edit:nearestEditHandle(p)};
   canvas.setPointerCapture(e.pointerId);
 };
 canvas.onpointermove=e=>{
@@ -439,42 +514,38 @@ canvas.onpointermove=e=>{
   if(gesture){
     if(distance(p,gesture.p)>3)gesture.moved=true;
     if(gesture.moved){
-      const edit=gesture.edit;
-      if(edit){
-        hover=snapTarget(p,edit.f);
-        const point=hover?.p||world(...p);
-        if(validPoints([point],'point'))edit.ring[edit.i]=point.slice();
-      }else{ox=gesture.ox+p[0]-gesture.p[0];oy=gesture.oy+p[1]-gesture.p[1];hover=null}
+      if(gesture.edit){
+        hover=snapTarget(p,gesture.edit.f);
+        gesture.preview=hover?.p||world(...p);
+      }else if(!boundaryEdit){
+        ox=gesture.ox+p[0]-gesture.p[0];oy=gesture.oy+p[1]-gesture.p[1];hover=null;
+      }
       draw();
     }
+  }else if(type==='edit'){
+    const next=nearestEditHandle(p);
+    if(!sameEditHandle(next,hoveredHandle)){hoveredHandle=next;draw()}
+    canvas.style.cursor=next?'grab':'';
   }else if(!qa.conflict&&['area','line','point'].includes(type)){
     hover=traceActive?nearestEdge(p,traceStart):drawingTarget(p);
     if(traceStart&&hover&&!samePoint(traceStart.p,hover.p))hover.route=chosenRoute(hover,e.shiftKey);
     draw();
   }
 };
-canvas.onpointerleave=()=>{if(!gesture&&hover){hover=null;draw()}};
-canvas.onpointercancel=()=>{
-  if(gesture?.edit){
-    const {ring,i,original}=gesture.edit;
-    ring[i]=original;
-  }
-  gesture=null;hover=null;draw();
+canvas.onpointerleave=()=>{
+  if(!gesture&&(hover||hoveredHandle)){hover=null;hoveredHandle=null;draw()}
+  canvas.style.cursor='';
 };
+canvas.onpointercancel=()=>{gesture=null;hover=null;draw()};
 canvas.onpointerup=e=>{
   if(!gesture)return;
   const {moved,edit}=gesture,p=[e.offsetX,e.offsetY];
   gesture=null;hover=null;
   if(edit){
-    const {f,ring,i,original}=edit;
-    const target=snapTarget(p,f)?.p||world(...p);
-    ring[i]=original;
-    if(moved&&validPoints([target],'point')&&!samePoint(original,target)){
-      ring[i]=target.slice();
-      const valid=f.type!=='area'||(validRing(ring)&&validFeature(f)&&validHolePlacement(f));
-      ring[i]=original;
-      if(valid){remember();ring[i]=target.slice();schedule();props()}
-      else showHint('Invalid polygon edit.');
+    pickedVertex=edit.midpoint?null:edit;
+    if(moved){
+      const target=(snapTarget(p,edit.f)?.p||world(...p)).slice();
+      applyVertexEdit(edit,edit.midpoint?'insert':'move',target);
     }
     draw();return;
   }
@@ -486,7 +557,12 @@ canvas.onpointerup=e=>{
     verifyPoint=null;readiness();return;
   }
   const type=$('mode').value;
-  if(type==='edit'){selected=features.findLastIndex(f=>hit(p,f));props();draw();return}
+  if(type==='edit'){
+    if(!boundaryEdit){
+      selected=features.findLastIndex(f=>!(guided&&guidedStep===2&&boundaryKinds.has(f.kind))&&hit(p,f));
+    }
+    pickedVertex=null;hoveredHandle=null;props();draw();return;
+  }
   if(type==='pan'||qa.conflict)return;
   if(traceActive){traceClick(p,e.shiftKey);return}
   const target=drawingTarget(p);
@@ -504,6 +580,11 @@ canvas.ondblclick=e=>{
 document.addEventListener('keydown',e=>{
   if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||modal.open)return;
   if(e.defaultPrevented||!review.hidden)return;
+  if(boundaryEdit&&e.key==='Escape'){e.preventDefault();finishBoundaryEdit(false);return}
+  if(e.key==='Delete'&&pickedVertex?.f===editableFeature()&&pickedVertex){
+    e.preventDefault();applyVertexEdit(pickedVertex,'delete');return;
+  }
+  if(boundaryEdit)return;
   if(e.key==='Escape'&&(!draft.length||confirm('Discard the unfinished drawing?'))){draft=[];cancelTrace();draw()}
   if(e.key==='Delete'&&selected>=0&&!qa.conflict)deleteFeature(selected);
 });
@@ -1264,7 +1345,115 @@ guidedStyle.textContent+=`
 .skip-training{background:#51380d!important;border-color:#fbbf24!important;color:#ffe4a2}
 `;
 const drawWithOrientation=draw;
-draw=function(clean=false){drawWithOrientation(clean);updateOrientation()};
+draw=function(clean=false){
+ drawWithOrientation(clean);updateOrientation();
+ if(!clean)drawGeometryEditor();
+};
+const editPanel=el('section','',stage);
+editPanel.id='geometry-editor';editPanel.setAttribute('aria-label','Geometry editing');
+const editTitle=el('strong','',editPanel);
+const boundaryChoice=el('select','',editPanel);
+boundaryChoice.setAttribute('aria-label','Operational boundary component');
+const editHelp=el('span','Drag a solid vertex to move it or a diamond to insert one.',editPanel);
+const deleteVertex=btn(editPanel,'Delete selected vertex',()=>applyVertexEdit(pickedVertex,'delete'));
+const unlockBoundary=btn(editPanel,'Unlock boundary',()=>{
+ if(!boundaryEdit?.feature.locked)return;
+ recordGeometryStep();boundaryEdit.feature.locked=false;draw();
+});
+const undoBoundary=btn(editPanel,'Undo boundary step',()=>restoreBoundaryStep('undo','redo'));
+const redoBoundary=btn(editPanel,'Redo boundary step',()=>restoreBoundaryStep('redo','undo'));
+const confirmBoundary=btn(editPanel,'Confirm boundary changes',()=>finishBoundaryEdit(true));
+const cancelBoundary=btn(editPanel,'Cancel boundary changes',()=>finishBoundaryEdit(false));
+guidedStyle.textContent+=`
+#geometry-editor{position:absolute;z-index:4;left:10px;bottom:90px;max-width:min(92%,660px);padding:8px 10px;border:1px solid #3b536f;border-radius:8px;background:#0b1b2df2;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#geometry-editor[hidden],#geometry-editor [hidden]{display:none}
+#geometry-editor span{font-size:12px;color:#a8c2df}
+#geometry-editor button{margin:0}
+#geometry-editor button:disabled{opacity:.55}
+#geometry-editor button:nth-last-child(2){background:#215283;color:#fff}
+`;
+function enterBoundaryEdit(){
+ if(qa.conflict||boundaryEdit)return;
+ if(draft.length){showHint('Finish or cancel the drawing before editing the boundary.');return}
+ const components=operationalBoundaries().filter(visible);
+ if(!components.length){showHint('Show or draw an operational boundary before editing.');return}
+ const f=components.includes(features[selected])?features[selected]:components[0];
+ const previous=$('mode').value;
+ mode('edit');
+ selected=features.indexOf(f);
+ const isolated=[document.querySelector('header'),guidedBar,aside,tools,orientation,$('schedule')].filter(Boolean);
+ boundaryEdit={feature:f,previous,initial:snapshot(),undo:[],redo:[],isolated:isolated.map(node=>[node,node.inert])};
+ for(const node of isolated)node.inert=true;
+ boundaryChoice.replaceChildren(...components.map(part=>new Option((part.name||part.kind)+' · '+featureId(part),String(features.indexOf(part)))));
+ boundaryChoice.value=String(selected);
+ props();draw();
+ confirmBoundary.focus();
+}
+boundaryChoice.onchange=()=>{
+ if(!boundaryEdit||boundaryEdit.undo.length||boundaryEdit.redo.length)return;
+ selected=Number(boundaryChoice.value);boundaryEdit.feature=features[selected];
+ pickedVertex=null;hoveredHandle=null;draw();
+};
+function restoreBoundaryStep(source,destination){
+ const transaction=boundaryEdit;
+ if(!transaction?.[source].length||gesture)return;
+ transaction[destination].push(snapshot());
+ const state=JSON.parse(transaction[source].pop());
+ Object.assign(transaction.feature,state.features[selected]);
+ pickedVertex=null;hoveredHandle=null;draw();
+}
+function finishBoundaryEdit(confirmed){
+ if(!boundaryEdit||gesture)return;
+ const {feature,initial,previous,undo,isolated}=boundaryEdit;
+ if(confirmed&&undo.length){
+  undoStack.push(...undo);undoStack=undoStack.slice(-100);redoStack=[];
+ }else if(!confirmed)Object.assign(feature,JSON.parse(initial).features[features.indexOf(feature)]);
+ boundaryEdit=null;
+ for(const [node,inert] of isolated)node.inert=inert;
+ mode(previous);
+ schedule();draw();
+}
+const wheelBeforeEditing=canvas.onwheel;
+canvas.onwheel=event=>{if(boundaryEdit)event.preventDefault();else wheelBeforeEditing(event)};
+function drawGeometryEditor(){
+ const f=editableFeature();
+ editPanel.hidden=!f&&!boundaryEdit;
+ if(editPanel.hidden)return;
+ editTitle.textContent=boundaryEdit?'Edit operational boundary':'Edit selected geometry';
+ editHelp.textContent=f?.locked?'This feature is locked. Unlock it to edit.':'Drag a solid vertex to move it or a diamond to insert one.';
+ boundaryChoice.hidden=!boundaryEdit||boundaryChoice.options.length<2;
+ boundaryChoice.disabled=!!(boundaryEdit?.undo.length||boundaryEdit?.redo.length);
+ for(const button of [undoBoundary,redoBoundary,confirmBoundary,cancelBoundary])button.hidden=!boundaryEdit;
+ undoBoundary.disabled=!boundaryEdit?.undo.length;redoBoundary.disabled=!boundaryEdit?.redo.length;
+ unlockBoundary.hidden=!boundaryEdit||!f?.locked;
+ deleteVertex.disabled=!f||f.locked||f.type==='point'||pickedVertex?.f!==f||!!gesture;
+ if(!f)return;
+ ctx.save();ctx.setLineDash([6,4]);
+ const preview=gesture?.edit?.f===f&&gesture.preview;
+ const rings=featureRings(f);
+ rings.forEach((ring,part)=>{
+  const points=preview&&gesture.edit.part===part?editedRing(gesture.edit,gesture.edit.midpoint?'insert':'move',gesture.preview):ring;
+  ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(...screen(p)):ctx.moveTo(...screen(p)));
+  if(f.type==='area')ctx.closePath();
+  ctx.strokeStyle='#75eaff';ctx.lineWidth=2;ctx.stroke();
+ });
+ ctx.setLineDash([]);
+ if(!f.locked)eachEditHandle(f,(point,i,part,midpoint)=>{
+  const [x,y]=screen(point);
+  if(x<-16||y<-16||x>canvas.width+16||y>canvas.height+16)return;
+  const handle={f,i,part,midpoint};
+  const highlighted=sameEditHandle(handle,hoveredHandle)||sameEditHandle(handle,pickedVertex);
+  ctx.beginPath();
+  if(midpoint){
+   const radius=highlighted?6:4;
+   ctx.moveTo(x,y-radius);ctx.lineTo(x+radius,y);ctx.lineTo(x,y+radius);ctx.lineTo(x-radius,y);ctx.closePath();
+  }else ctx.arc(x,y,highlighted?7:5,0,Math.PI*2);
+  ctx.fillStyle=highlighted?'#fbbf24':midpoint?'#82eaffb3':'#fff';
+  ctx.strokeStyle='#0b1b2d';ctx.lineWidth=1.5;ctx.fill();ctx.stroke();
+ });
+ ctx.restore();
+}
+btn(advanced,'Edit Operational Boundary',enterBoundaryEdit);
 function trainingSkip(parent,operator,dialog){
  if(!qa.hostedDemo||qa.conflict||verification.decision?.outcome===skippedTraining)return;
  const button=btn(parent,'Skip Validation — Training Only',()=>{
@@ -1556,7 +1745,7 @@ function refreshGuided(){
   if(verification.decision)action('Continue to boundary',()=>goGuided(1));
  }
  if(guidedStep===1){if(!hasBoundary())action('Draw operational boundary',()=>{if(draft.length)return alert('Finish or cancel your drawing first.');classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')});action('Continue to measurements',()=>goGuided(2)).disabled=!hasBoundary()}
- if(guidedStep===2){action('Fill gaps',()=>{if(draft.length)return alert('Finish or cancel your current drawing first.');gapWorkspace()});action('Review measurements',()=>goGuided(3))}
+ if(guidedStep===2){action('Edit Operational Boundary',enterBoundaryEdit);action('Fill gaps',()=>{if(draft.length)return alert('Finish or cancel your current drawing first.');gapWorkspace()});action('Review measurements',()=>goGuided(3))}
  if(guidedStep===4){action('Generate PDF report',()=>$('report').click());action('Export CSV',()=>$('export').click());action('Export annotated map',()=>$('png').click());action('Back to review',()=>goGuided(3))}
  if(guidedStep===1||guidedStep===2)action('Cancel drawing',()=>$('cancel').click());
  if(meta)action('Save project',()=>$('save').click());
@@ -1715,7 +1904,7 @@ function gapWorkspace(){
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint&&guidedStep===5&&!verification.decision)openVerificationWizard()});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.4 Beta — Human Acceptance Testing';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.5 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();

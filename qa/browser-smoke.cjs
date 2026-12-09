@@ -217,6 +217,51 @@ async function run() {
     assert.match(await report.locator('body').innerText(),/Land classification progress/);
     const pdf=await report.pdf({preferCSSPageSize:true});
     assert.match(pdf.subarray(0,8).toString(),/^%PDF/);
+    const editing=JSON.parse(saved);
+    const area=(kind,points,extra={})=>({type:'area',kind,color:'#f87171',points,...extra});
+    editing.features=[
+      area('Total operational land',[[450030,350030],[450130,350030],[450130,350130],[450030,350130]],{locked:true}),
+      area('Building footprint',[[450050,350050],[450070,350050],[450070,350070],[450050,350070]],{
+        holes:[[[450057,350057],[450063,350057],[450063,350063],[450057,350063]]]
+      }),
+      area('Building footprint',[[450122,350073],[450129,350073],[450129,350087],[450122,350087]]),
+      {type:'line',kind:'General distance',color:'#ffffff',points:[[450086,350065],[450106,350065]]},
+      {type:'point',kind:'Control',color:'#ffffff',points:[[450096,350072]]}
+    ];
+    await page.locator('#project').setInputFiles({name:'midpoints.talos.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(editing))});
+    await page.getByText('Advanced / survey QA',{exact:true}).evaluate(node=>node.parentElement.open).then(async open=>{if(!open)await page.getByText('Advanced / survey QA',{exact:true}).click()});
+    const rotation=page.getByRole('spinbutton',{name:'Manual map rotation (degrees)'});
+    await rotation.fill('30');await rotation.press('Enter');
+    await button('Fit operational boundary').click();
+    async function dragGrid(from,to,nudge=0){
+      const [a,b]=await page.evaluate(([from,to])=>[screen(from),screen(to)],[from,to]);
+      const box=await page.locator('#map').boundingBox();
+      await page.mouse.move(box.x+a[0],box.y+a[1]);await page.mouse.down();
+      await page.mouse.move(box.x+b[0]+nudge,box.y+b[1],{steps:4});await page.mouse.up();
+    }
+    await button('Edit Operational Boundary').click();
+    assert.equal(await button('Delete selected vertex').isDisabled(),true);
+    await button('Unlock boundary').click();
+    await dragGrid([450130,350080],[450115,350080]);
+    await button('Confirm boundary changes').click();
+    await find(recon,/Outside boundary: (?!0\.00)/);
+    assert.ok(Math.abs(await page.evaluate(()=>measure(features[0]))-9250)<15);
+    await button('Undo',page.locator('#mapTools')).click();
+    assert.equal(await page.evaluate(()=>measure(features[0])),10000);
+    await button('Undo',page.locator('#mapTools')).click();
+    assert.equal(await page.evaluate(()=>features[0].locked),true);
+    await rows.nth(1).locator('td').first().click();
+    await dragGrid([450060,350057],[450060,350055]);
+    assert.equal(await page.evaluate(()=>features[1].holes[0].length),5);
+    assert.ok(Math.abs(await page.evaluate(()=>measure(features[1]))-358)<1);
+    assert.equal(await page.evaluate(()=>measure(features[2])),98);
+    await rows.nth(3).locator('td').first().click();
+    await dragGrid([450096,350065],[450096,350072],2);
+    assert.deepEqual(await page.evaluate(()=>features[3].points[1]),[450096,350072]);
+    assert.ok(Math.abs(await page.evaluate(()=>measure(features[3]))-2*Math.sqrt(149))<1e-8);
+    await button('Undo',page.locator('#mapTools')).click();
+    assert.equal(await page.evaluate(()=>measure(features[3])),20);
+    console.log('PASS geometry editing: rotated boundary reduction, locked boundary, hole midpoint, isolated component, snapped polyline and exact length.');
     const loadTest=JSON.parse(saved);
     loadTest.site='Synthetic schedule load test';
     loadTest.features=[project.features[0],...Array.from({length:250},(_,i)=>{
