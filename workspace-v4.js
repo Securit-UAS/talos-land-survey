@@ -402,7 +402,7 @@ document.addEventListener('keydown',e=>{
 });
  
 function fillRemaining(){if(!meta||qa.conflict||!window.polygonClipping)return alert('Load a valid survey first.');reconcile();let gaps=recon?.gaps;if(!gaps?.length)return alert('No remaining land, or no operational boundary.');let k=$('kind').value;if(k==='Custom')k=$('custom').value.trim();if(!k||classGroups['Linear features'].includes(k)||boundaryKinds.has(k)||['Excluded land','Unclassified / requires review'].includes(k))return alert('Select a land classification first.');let next=gaps.map(([outer,...holes],i)=>({type:'area',kind:k,name:k+' — remaining '+(i+1),color:colors[kinds.indexOf($('kind').value)]||'#ffffff',points:outer.slice(0,-1),holes:holes.map(ring=>ring.slice(0,-1))}));if(!next.every(validFeature))return alert('Remaining geometry is not valid for the current editor.');if(!confirm('Create '+next.length+' area(s), '+areaMulti(gaps).toFixed(2)+' m², as '+k+'? Existing areas will not change. Automatically generated areas must be visually checked against the aerial imagery. Verify boundary alignment and classification before approving measurements.'))return;remember();features.push(...next);selected=-1;schedule();props();draw()}
-const reconcile41=reconcile;reconcile=function(){reconcile41();btn(reconciliation,'Fill remaining land',fillRemaining)};
+const reconcile41=reconcile;reconcile=function(){reconcile41();btn(reconciliation,'Fill gaps',gapWorkspace)};
 
 
 const classGroups={
@@ -1011,7 +1011,7 @@ function refreshGuided(){
  const action=(label,fn)=>btn(guidedActions,label,fn);
  if(guidedStep===0){action('Open survey / demo',()=>open.click());action('Continue to boundary',()=>goGuided(1))}
  if(guidedStep===1){action('Draw operational boundary',()=>{if(draft.length)return alert('Finish or cancel your drawing first.');classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')});action('Continue to measurements',()=>goGuided(2))}
- if(guidedStep===2){action('Fill gaps',()=>{if(draft.length)return alert('Finish or cancel your current drawing first.');fillRemaining()});action('Review measurements',()=>goGuided(3))}
+ if(guidedStep===2){action('Fill gaps',()=>{if(draft.length)return alert('Finish or cancel your current drawing first.');gapWorkspace()});action('Review measurements',()=>goGuided(3))}
  if(guidedStep===4){action('Generate PDF report',()=>$('report').click());action('Export CSV',()=>$('export').click());action('Export annotated map',()=>$('png').click());action('Back to review',()=>goGuided(3))}
  if(guidedStep===1||guidedStep===2)action('Cancel drawing',()=>$('cancel').click());
  if(meta)action('Save project',()=>$('save').click());
@@ -1098,9 +1098,50 @@ refreshGuided=function(){
  if(meta&&!qa.conflict)guidedStatus.textContent=features.length+' measured features\\n'+[...reconciliation.querySelectorAll('p')].map(p=>p.textContent).join('\\n');
  reviewNav.textContent=review.hidden?'Review & Group':'Survey Workspace';
 };
+
+/* Gap review: explicit selection, preview and atomic undo. */
+function gapWorkspace(){
+ if(!meta||qa.conflict||draft.length||!window.polygonClipping)return alert('Load a valid survey and finish any drawing first.');
+ reconcile();if(!recon?.gaps?.length)return alert('No unclassified gaps within the operational boundary.');
+ const pc=window.polygonClipping, baseline=JSON.stringify(features), gaps=structuredClone(recon.gaps);
+ const d=el('dialog','',document.body);d.style.cssText='width:min(950px,94vw);max-height:90vh;overflow:auto;background:#13243a;color:#ecf4ff;border:1px solid #519df1;border-radius:12px;padding:20px';
+ el('h2','Fill gaps',d);const warning=el('p','Check all proposed boundaries and classifications against the aerial imagery before applying. Automatic geometry is not an accuracy certification.',d);warning.style.color='#fbbf24';
+ const route=el('select','',d);route.add(new Option('Classify remaining land','classify'));route.add(new Option('Close a shared gap','close'));
+ const body=el('div','',d), preview=el('canvas','',d);preview.width=850;preview.height=420;preview.style.cssText='width:100%;max-height:42vh;object-fit:contain;background:#091320';
+ const status=el('p','Choose gaps and preview before applying.',d);
+ const footer=el('div','',d);let plan=null;
+ const apply=btn(footer,'Apply reviewed changes',()=>{if(!plan||JSON.stringify(features)!==baseline)return alert('Survey changed; reopen Fill gaps.');if(!confirm('Confirm you have visually checked the proposed alignment and classification?'))return;remember();if(plan.target){Object.assign(plan.target,plan.next[0])}else features.push(...plan.next);selected=-1;d.close();schedule();props();draw();});apply.disabled=true;
+ btn(footer,'Cancel',()=>d.close());d.addEventListener('close',()=>d.remove());
+ const allowed=kinds.filter(k=>!boundaryKinds.has(k)&&!classGroups['Linear features'].includes(k)&&!['Custom','Excluded land','Unclassified / requires review'].includes(k));
+ const eligible=features.filter(f=>f.type==='area'&&!f.locked&&!boundaryKinds.has(f.kind)&&!['Excluded land','Unclassified / requires review'].includes(f.kind));
+ const make=(p,k)=>({type:'area',kind:k,name:k+' — gap',color:colors[kinds.indexOf(k)]||'#ffffff',points:p[0].slice(0,-1),holes:p.slice(1).map(r=>r.slice(0,-1))});
+ const show=(list)=>renderMap(preview,list,{zoom:true});
+ const invalidate=()=>{plan=null;apply.disabled=true;status.textContent='Preview required before applying.'};
+ const classMenu=parent=>{const x=el('select','',parent);x.add(new Option('Choose classification',''));allowed.slice().sort().forEach(k=>x.add(new Option(k,k)));return x};
+ const distance=(p,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)};
+ const edgeDistance=(p,f)=>Math.min(...featureRings(f).flatMap(r=>r.map((a,i)=>distance(p,a,r[(i+1)%r.length]))));
+ function rebuild(){
+  body.replaceChildren();invalidate();show(gaps.map(p=>({...make(p,'Gap'),color:'#fbbf24'})));
+  if(route.value==='classify'){
+   const bulk=classMenu(body), rows=[];btn(body,'Apply type to selected gaps',()=>{if(!bulk.value)return;rows.forEach(r=>{if(r.check.checked)r.kind.value=bulk.value});invalidate()});
+   const list=el('div','',body);list.style.cssText='max-height:220px;overflow:auto';
+   gaps.forEach((p,i)=>{const row=el('div','',list);row.style.cssText='display:flex;align-items:center;gap:12px;padding:5px';const check=el('input','',row);check.type='checkbox';check.checked=true;check.onchange=invalidate;btn(row,'G'+(i+1)+' · '+areaMulti([p]).toFixed(2)+' m²',()=>show([{...make(p,'Gap'),color:'#fbbf24'}]));const kind=classMenu(row);kind.onchange=invalidate;rows.push({check,kind,p})});
+   btn(body,'Preview selected gaps',()=>{invalidate();const chosen=rows.filter(r=>r.check.checked);if(!chosen.length||chosen.some(r=>!r.kind.value))return alert('Choose a classification for every selected gap.');const next=chosen.map(r=>make(r.p,r.kind.value));if(!next.every(f=>validFeature(f)&&validHolePlacement(f)))return alert('Invalid geometry; inspect manually.');show(next);plan={next};apply.disabled=false;status.textContent=next.length+' areas · '+next.reduce((a,f)=>a+measure(f),0).toFixed(2)+' m². Review preview before applying.'});
+  }else{
+   el('p','Select the area to extend, its neighbour and a narrow, disconnected gap between them. Larger or ambiguous gaps must be edited manually.',body);
+   const menu=label=>{el('p',label,body);const x=el('select','',body);x.add(new Option('Choose measurement',''));eligible.forEach((f,i)=>x.add(new Option(featureId(f)+' · '+(f.name||f.kind),String(i))));x.onchange=invalidate;return x};
+   const a=menu('Extend this measurement'),b=menu('Keep this neighbour unchanged');
+   const g=el('select','',body);g.add(new Option('Choose gap',''));gaps.forEach((p,i)=>g.add(new Option('G'+(i+1)+' · '+areaMulti([p]).toFixed(2)+' m²',String(i))));g.onchange=()=>{invalidate();if(g.value!=='')show([{...make(gaps[+g.value],'Gap'),color:'#fbbf24'}])};
+   el('p','Maximum gap width (metres)',body);const tol=el('input','',body);tol.type='number';tol.min='0.01';tol.max='1';tol.step='0.05';tol.value='0.25';tol.oninput=invalidate;
+   btn(body,'Preview shared gap closure',()=>{invalidate();if([a,b,g].some(x=>x.value==='')||a.value===b.value)return alert('Choose two different measurements and a gap.');const target=eligible[+a.value],other=eligible[+b.value],p=gaps[+g.value],t=Number(tol.value);if(!(t>0&&t<=1))return alert('Choose a tolerance between 0.01 and 1 metre.');const ring=p[0];let nearA=false,nearB=false;for(let i=1;i<ring.length;i++){const u=ring[i-1],v=ring[i],n=Math.max(1,Math.ceil(Math.hypot(v[0]-u[0],v[1]-u[1])/Math.max(t/2,.01)));if(n>10000)return alert('Gap too large for automatic closure.');for(let j=0;j<=n;j++){const q=[u[0]+(v[0]-u[0])*j/n,u[1]+(v[1]-u[1])*j/n],da=edgeDistance(q,target),db=edgeDistance(q,other);nearA||=da<1e-5;nearB||=db<1e-5;if(da>t||db>t)return alert('Gap exceeds tolerance or is not bounded by both selected areas. Edit manually.');}}
+   if(!nearA||!nearB||p.length!==1)return alert('Gap is not a simple shared gap.');const merged=pc.union(poly(target),[p]);if(merged.length!==1)return alert('Cannot create one connected area.');const next={...target,points:merged[0][0].slice(0,-1),holes:merged[0].slice(1).map(r=>r.slice(0,-1))};if(!validFeature(next)||!validHolePlacement(next)||Math.abs(measure(next)-measure(target)-areaMulti([p]))>0.001)return alert('Closure failed geometry validation.');show([next,other]);plan={target,next:[next]};apply.disabled=false;status.textContent='Extend '+(target.name||target.kind)+' by '+areaMulti([p]).toFixed(2)+' m². Neighbour unchanged. Review before applying.'});
+  }
+ }
+ route.onchange=rebuild;rebuild();d.showModal();
+}
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.7.1a';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.7.1b';
 setSurveyDetails();
 savedState = projectState();
 schedule();
