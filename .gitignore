@@ -1,6 +1,16 @@
+# Protect survey data from accidental upload
 *.tif
 *.tiff
 *.tfw
 *.csv
 *project*.json
 node_modules/
+
+# Allow public training datasets
+!/demo/*.tif
+!/demo/*.tiff
+!/demo/*.tfw
+!/demo/*.csv
+
+# Ignore macOS housekeeping files
+.DS_Store
