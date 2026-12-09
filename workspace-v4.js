@@ -938,6 +938,10 @@ $('report').onclick = () => {
   el('p', 'Visual marker checks do not quantify absolute positional accuracy.', d.body);
   for(const row of verification.alignment){
     el('p', [row.id,row.classification,row.status,row.notes,row.operator,row.recordedAt].filter(Boolean).join(' · '),d.body);
+    const m=row.dimensions;
+    if(m&&[m.width,m.height,m.referenceWidth,m.referenceHeight].every(Number.isFinite)){
+      el('p', `Observed ${m.width.toFixed(1)} × ${m.height.toFixed(1)} mm; reference ${m.referenceWidth.toFixed(1)} × ${m.referenceHeight.toFixed(1)} mm; differences ${(m.width-m.referenceWidth).toFixed(1)} / ${(m.height-m.referenceHeight).toFixed(1)} mm.`,d.body);
+    }
   }
   for(const [label,value] of [['Ground-control RMS',qa.report?.gcpRms],['Checkpoint RMS',qa.report?.checkpointRms]]){
     if(Number.isFinite(value))el('p', 'Processing report '+label+' · '+value+' cm',d.body);
@@ -1016,109 +1020,187 @@ const guidedTitle=el('h2','',guidedPanel),guidedHint=el('p','',guidedPanel),guid
 const hasBoundary=()=>features.some(f=>f.type==='area'&&boundaryKinds.has(f.kind)&&f.kind!=='Client-supplied ownership boundary');
 const verificationNav=btn(document.querySelector('header'),'Survey Verification',()=>openVerification());
 verificationNav.id='advancedVerification';
-guidedStyle.textContent+='body.guided #advancedVerification{display:none}';
-const alignmentStatuses=['Visually aligned','Discrepancy observed','Target not identifiable','Verification unavailable'];
+guidedStyle.textContent+=`
+body.guided #advancedVerification{display:none}
+#verification-wizard progress{display:block;width:100%;accent-color:#56ffae}
+#verification-wizard [aria-pressed="true"]{background:#2367a4;border-color:#73eaff}
+#verification-wizard label:has(input[type=checkbox]){display:inline-flex;align-items:center;gap:8px}
+#verification-wizard button[data-next]{background:#2367a4;border-color:#73eaff;font-weight:700}
+`;
 function openVerification(){
- if(!meta||draft.length)return alert('Load a survey and finish or cancel any drawing first.');
- const d=el('dialog','',document.body);
- el('h2','Survey Verification',d);
- el('p','Compare the imported point with the physical target in the image. Record what you can see. This check does not establish positional accuracy.',d);
- const gsdX=Math.abs(meta.dx)*1000,gsdY=Math.abs(meta.dy)*1000;
- el('p',`Exported imagery resolution: ${gsdX.toFixed(1)} × ${gsdY.toFixed(1)} mm per pixel. Enlarging the preview does not add image detail.`,d);
- const progress=el('p','',d);
- const marker=options(d,'Survey marker',[['','Choose a marker'],...gcps.map((g,i)=>[String(i),g.id+' · '+(g.status||'Unclassified')])]);
- const preview=el('canvas','',d);
- preview.width=480;preview.height=240;
- preview.style.cssText='position:static;width:100%;height:auto;background:#091320;image-rendering:pixelated';
- preview.setAttribute('aria-label','Marker preview with imported location marked by a crosshair');
- const status=options(d,'Visual alignment',[['','Choose what you observed'],...alignmentStatuses.map(value=>[value,value])]);
- const notes=labelled(d,'Alignment notes');
- const outcome=options(d,'Verification decision',[
-  ['', 'Choose a decision'],
-  ['Completed with limitations','Completed with limitations'],
-  ['Further investigation required','Further investigation required'],
-  ['Verification unavailable','Verification unavailable']
- ]);
- const reason=labelled(d,'Decision explanation');
- const operator=labelled(d,'Operator');
- operator.value=$('operator').value;
- const feedback=el('p','',d);feedback.setAttribute('role','status');
- const record=()=>({operator:operator.value.trim(),recordedAt:new Date().toISOString()});
- const selectedMarker=()=>marker.value===''?null:gcps[Number(marker.value)];
- function showProgress(){
-  progress.textContent=verification.alignment.length+' marker observations recorded. Aim for at least three distributed markers, including checkpoints where available.';
-  outcome.value=verification.decision?.outcome||'';
-  reason.value=verification.decision?.notes||'';
-  if(!gcps.length)progress.textContent='No survey markers supplied. Desktop assessments can record verification as unavailable.';
- }
- let previewedMarker=null;
- async function showMarker(){
-  previewedMarker=null;
-  const g=selectedMarker(),c=preview.getContext('2d');
-  c.clearRect(0,0,preview.width,preview.height);
-  if(!g)return;
-  const [x,y]=pixel(g.p);
-  const left=Math.max(0,Math.floor(x)-60),top=Math.max(0,Math.floor(y)-30);
-  const right=Math.min(meta.w,Math.floor(x)+60),bottom=Math.min(meta.h,Math.floor(y)+30);
-  const width=right-left,height=bottom-top;
-  status.value=verification.alignment.find(row=>row.id===g.id)?.status||'';
-  notes.value=verification.alignment.find(row=>row.id===g.id)?.notes||'';
-  if(width<=0||height<=0){feedback.textContent='This point is outside the imagery preview.';return;}
-  let rgb;
-  try{
-   rgb=await activeMapImage.readRGB({window:[left,top,right,bottom],interleave:true});
-  }catch{
-   if(d.open&&selectedMarker()===g)feedback.textContent='Native imagery could not be read for this marker.';
+ return openVerificationWizard();
+}
+function openVerificationWizard(){
+ if(!meta||draft.length||document.querySelector('#verification-wizard'))return;
+ if(qa.conflict)return alert('Resolve the imagery registration conflict before checking survey markers.');
+ const markers=[...gcps].sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
+ const d=el('dialog','',document.body);d.id='verification-wizard';
+ d.style.cssText='width:min(960px,95vw);max-height:92vh;overflow:auto';
+ el('h2','Verify survey',d);
+ const operator=labelled(d,'Operator');operator.value=verification.operator||$('operator').value;
+ const body=el('section','',d),feedback=el('p','',d);feedback.setAttribute('role','status');
+ let index=markers.findIndex(g=>!observation(g));
+ if(index<0)index=markers.length;
+ let generation=0,dirty=false;
+ function observation(g){return verification.alignment.find(row=>row.id===g.id)}
+ function edit(){dirty=true}
+ operator.oninput=edit;
+ function close(){if(!dirty||confirm('Discard the unconfirmed changes to this step?'))d.close()}
+ btn(d,'Close wizard',close);
+ d.addEventListener('cancel',event=>{event.preventDefault();close()});
+ d.addEventListener('close',()=>d.remove(),{once:true});
+ function render(){
+  const token=++generation;
+  body.replaceChildren();feedback.textContent='';
+  const done=markers.filter(observation).length;
+  if(index===markers.length){
+   el('h3',markers.length?`Verification summary · ${done} of ${markers.length} recorded`:'No survey markers were imported',body);
+   if(!markers.length)el('p','Record why verification was unavailable, then continue to the boundary.',body);
+   markers.forEach((g,i)=>{
+    const row=observation(g);
+    btn(body,`${g.id} · ${row?.status||'Pending'}`,()=>{if(!dirty||confirm('Discard unconfirmed changes?')){dirty=false;index=i;render()}});
+   });
+   if(markers.length>1)el('p','An independent baseline check is not included in this beta. Use your established baseline QA process.',body);
+   const decision=options(body,'Verification decision',[
+    ['', 'Choose a decision'],['Completed with limitations','Completed with limitations'],
+    ['Further investigation required','Further investigation required'],['Verification unavailable','Verification unavailable']
+   ]);
+   const reason=labelled(body,'Decision explanation');
+   decision.value=verification.decision?.outcome||(!markers.length?'Verification unavailable':'');
+   reason.value=verification.decision?.notes||'';
+   decision.onchange=reason.oninput=edit;
+   btn(body,'Confirm decision & continue',()=>{
+    if(!decision.value||!reason.value.trim()||!operator.value.trim()){
+     feedback.textContent='Enter your name, decision and explanation.';return;
+    }
+    if(!markers.length&&decision.value!=='Verification unavailable'){
+     feedback.textContent='Record verification as unavailable when there are no markers.';return;
+    }
+    if(verification.alignment.some(row=>row.status==='Discrepancy observed')&&decision.value!=='Further investigation required'){
+     feedback.textContent='Record Further investigation required for an unresolved discrepancy.';return;
+    }
+    if(done<markers.length&&decision.value==='Completed with limitations'){
+     feedback.textContent='Review or explicitly skip each marker first.';return;
+    }
+    remember();
+    verification.operator=operator.value.trim();
+    verification.decision={outcome:decision.value,notes:reason.value.trim(),operator:verification.operator,recordedAt:new Date().toISOString()};
+    dirty=false;d.close();if(guided)goGuided(1);
+   });
    return;
   }
-  if(!d.open||selectedMarker()!==g)return;
-  const crop=el('canvas','');crop.width=width;crop.height=height;
-  const cropContext=crop.getContext('2d'),image=cropContext.createImageData(width,height);
-  for(let i=0;i<width*height;i++){
-   image.data.set([rgb[i*3],rgb[i*3+1],rgb[i*3+2],255],i*4);
+  const g=markers[index],prior=observation(g);
+  el('h3',`Marker ${index+1} of ${markers.length} · ${g.id} · ${g.status||'Unclassified'}`,body);
+  const progress=el('progress','',body);progress.max=markers.length;progress.value=done;
+  progress.setAttribute('aria-label','Confirmed or skipped markers');
+  if(prior)el('p','Previously recorded: '+prior.status,body);
+  const controls=el('div','',body);
+  const choices=[['Aligned','Visually aligned'],['Discrepancy','Discrepancy observed'],['Not Visible','Target not identifiable']];
+  let status=prior?.status||'';
+  const statusButtons=choices.map(([label,value])=>btn(controls,label,()=>{status=value;edit();updateStatus()}));
+  function updateStatus(){statusButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(choices[i][1]===status)))}
+  updateStatus();
+  const view=el('canvas','',body);view.width=840;view.height=360;
+  view.style.cssText='position:static;width:100%;height:auto;background:#091320;touch-action:none';
+  view.setAttribute('aria-label','Interactive survey marker overlay');
+  const tools=el('div','',body),live=el('p','',body);
+  const settings=el('details','',body);el('summary','Reference dimensions and notes',settings);
+  const notes=labelled(settings,'Marker notes');notes.value=prior?.notes||'';notes.oninput=edit;
+  const survey=verification.reference||{width:609.6,height:609.6};
+  function number(parent,label,value){const input=labelled(parent,label);input.type='number';input.min='1';input.max='100000';input.step='any';input.value=value;return input}
+  const sw=number(settings,'Survey reference width (mm)',survey.width),sh=number(settings,'Survey reference height (mm)',survey.height);
+  const rw=number(settings,'Marker reference width (mm)',prior?.dimensions?.referenceWidth||survey.width),rh=number(settings,'Marker reference height (mm)',prior?.dimensions?.referenceHeight||survey.height);
+  sw.oninput=()=>{rw.value=sw.value;edit();paint()};sh.oninput=()=>{rh.value=sh.value;edit();paint()};
+  rw.oninput=rh.oninput=()=>{edit();paint()};
+  const lock=labelled(tools,'Lock square');lock.type='checkbox';
+  const [mx,my]=pixel(g.p),dx=Math.abs(meta.dx),dy=Math.abs(meta.dy);
+  let shape={x:0,y:0,w:.6096,h:.6096,a:0,...prior?.dimensions?.overlay};
+  if(!prior?.dimensions){shape.w=Number(rw.value)/1000;shape.h=Number(rh.value)/1000}
+  let zoom=230,pan=[0,0],crop,loading=true,drag;
+  const c=view.getContext('2d');
+  const center=()=>[420+pan[0],180+pan[1]];
+  function paint(){
+   const [x,y]=center();
+   c.clearRect(0,0,840,360);
+   if(crop){c.imageSmoothingEnabled=false;c.drawImage(crop.image,x+(crop.left-mx)*dx*zoom,y+(crop.top-my)*dy*zoom,crop.image.width*dx*zoom,crop.image.height*dy*zoom)}
+   c.strokeStyle='#73eaff';c.beginPath();c.moveTo(x-12,y);c.lineTo(x+12,y);c.moveTo(x,y-12);c.lineTo(x,y+12);c.stroke();
+   if(crop){
+    c.save();c.translate(x+shape.x*zoom,y+shape.y*zoom);c.rotate(shape.a);
+    const w=shape.w*zoom/2,h=shape.h*zoom/2;
+    c.strokeStyle='#fff';c.lineWidth=2;c.strokeRect(-w,-h,2*w,2*h);
+    c.beginPath();c.moveTo(0,-h);c.lineTo(0,-h-20);c.stroke();
+    c.fillStyle='#56ffae';for(const [u,v] of [[w,h],[w,0],[0,h],[0,-h-20]])c.fillRect(u-5,v-5,10,10);
+    c.restore();
+   }
+   const mm=(value)=>value.toFixed(1);
+   live.textContent=loading?'Loading native pixels…':!crop?'Preview unavailable. Skip with a reason.':
+    `${mm(shape.w*1000)} × ${mm(shape.h*1000)} mm · Δ ${mm(shape.w*1000-Number(rw.value))} / ${mm(shape.h*1000-Number(rh.value))} mm · GSD ${mm(dx*1000)} × ${mm(dy*1000)} mm/px`;
   }
-  cropContext.putImageData(image,0,0);
-  c.imageSmoothingEnabled=false;
-  c.drawImage(crop,240+(left-x)*4,120+(top-y)*4,width*4,height*4);
-  feedback.textContent='Native raster pixels shown.';
-  previewedMarker=g;
-  c.strokeStyle='#00e5ff';
-  c.beginPath();
-  for(const [a,b] of [[[-16,0],[-4,0]],[[4,0],[16,0]],[[0,-16],[0,-4]],[[0,4],[0,16]]]){
-   c.moveTo(240+a[0],120+a[1]);c.lineTo(240+b[0],120+b[1]);
+  function magnify(f){zoom=Math.min(1600,Math.max(35,zoom*f));paint()}
+  btn(tools,'Zoom in',()=>magnify(1.3));btn(tools,'Zoom out',()=>magnify(1/1.3));
+  btn(tools,'Reset overlay',()=>{shape={x:0,y:0,w:Number(rw.value)/1000||.6096,h:Number(rh.value)/1000||.6096,a:0};edit();paint()});
+  el('p','Drag inside the outline to move it. Drag the top handle to rotate, or the edge and corner handles to resize. Hold Shift and drag to pan. No snapping. Zoom does not add image detail.',body);
+  const coords=e=>{const r=view.getBoundingClientRect();return [(e.clientX-r.left)*840/r.width,(e.clientY-r.top)*360/r.height]};
+  view.onpointerdown=e=>{
+   if(!crop||e.button!==0)return;
+   const [x,y]=coords(e),[cx,cy]=center(),s={...shape};
+   const u=x-cx-s.x*zoom,v=y-cy-s.y*zoom,cs=Math.cos(s.a),sn=Math.sin(s.a);
+   const a=u*cs+v*sn,b=-u*sn+v*cs,w=s.w*zoom/2,h=s.h*zoom/2;
+   const near=(p,q)=>Math.hypot(a-p,b-q)<15;
+   const mode=e.shiftKey?'pan':near(0,-h-20)?'rotate':near(w,h)?'both':near(w,0)?'width':near(0,h)?'height':Math.abs(a)<=w&&Math.abs(b)<=h?'move':'pan';
+   drag={x,y,cx,cy,s,mode,pan:[...pan],angle:Math.atan2(v,u)};
+   view.setPointerCapture(e.pointerId);
+  };
+  view.onpointermove=e=>{
+   if(!drag)return;
+   const [x,y]=coords(e),{s,mode}=drag,u=x-drag.x,v=y-drag.y;
+   if(mode==='pan'){pan=[drag.pan[0]+u,drag.pan[1]+v];paint();return}
+   if(mode==='move'){shape.x=s.x+u/zoom;shape.y=s.y+v/zoom}
+   else if(mode==='rotate')shape.a=s.a+Math.atan2(y-drag.cy-s.y*zoom,x-drag.cx-s.x*zoom)-drag.angle;
+   else{
+    if(mode!=='height')shape.w=Math.max(.001,s.w+2*(u*Math.cos(s.a)+v*Math.sin(s.a))/zoom);
+    if(mode!=='width')shape.h=Math.max(.001,s.h+2*(-u*Math.sin(s.a)+v*Math.cos(s.a))/zoom);
+    if(lock.checked)shape.w=shape.h=mode==='height'?shape.h:shape.w;
+   }
+   edit();paint();
+  };
+  view.onpointerup=view.onpointercancel=()=>{drag=null};
+  const measure=labelled(body,'I checked the overlay against the visible marker');measure.type='checkbox';measure.checked=!!prior?.dimensions;measure.onchange=edit;
+  function advance(skip){
+   if(!operator.value.trim()||(!skip&&!status)|| (skip&&!notes.value.trim())){
+    settings.open=true;feedback.textContent=skip?'Enter your name and a skip reason in Marker notes.':'Enter your name and choose an alignment observation.';return;
+   }
+   if(!skip&&!crop&&status!=='Target not identifiable'){feedback.textContent='Wait for the preview or skip with a reason.';return}
+   const dimensions=!skip&&crop&&measure.checked&&status!=='Target not identifiable';
+   if(![rw,rh,sw,sh].every(input=>input.value&&input.validity.valid)){feedback.textContent='Enter valid positive reference dimensions.';settings.open=true;return}
+   remember();
+   verification.operator=operator.value.trim();
+   verification.reference={width:Number(sw.value),height:Number(sh.value)};
+   const row={id:g.id,classification:g.status||'Unclassified',status:skip?'Verification unavailable':status,notes:notes.value.trim(),operator:verification.operator,recordedAt:new Date().toISOString()};
+   if(dimensions)row.dimensions={width:shape.w*1000,height:shape.h*1000,referenceWidth:Number(rw.value),referenceHeight:Number(rh.value),overlay:{...shape},gsd:[dx,dy]};
+   verification.alignment=verification.alignment.filter(old=>old.id!==g.id);
+   verification.alignment.push(row);verification.decision=null;
+   dirty=false;index++;refreshGuided();render();
   }
-  c.stroke();
+  btn(body,'Previous',()=>{if(!dirty||confirm('Discard unconfirmed changes?')){dirty=false;index--;render()}}).disabled=index===0;
+  btn(body,'View summary',()=>{if(!dirty||confirm('Discard unconfirmed changes?')){dirty=false;index=markers.length;render()}});
+  btn(body,'Skip with Reason',()=>advance(true));
+  btn(body,'Confirm & Next',()=>advance(false)).dataset.next='';
+  paint();
+  const left=Math.max(0,Math.floor(mx)-128),top=Math.max(0,Math.floor(my)-128);
+  const right=Math.min(meta.w,Math.floor(mx)+128),bottom=Math.min(meta.h,Math.floor(my)+128);
+  (async()=>{
+   try{
+    if(right<=left||bottom<=top)return;
+    const rgb=await activeMapImage.readRGB({window:[left,top,right,bottom],interleave:true});
+    const image=el('canvas','');image.width=right-left;image.height=bottom-top;
+    const context=image.getContext('2d'),data=context.createImageData(image.width,image.height);
+    for(let i=0;i<data.data.length/4;i++){data.data[i*4]=rgb[i*3];data.data[i*4+1]=rgb[i*3+1];data.data[i*4+2]=rgb[i*3+2];data.data[i*4+3]=255}
+    context.putImageData(data,0,0);crop={image,left,top};
+   }catch{}finally{loading=false;if(d.open&&token===generation)paint()}
+  })();
  }
- marker.onchange=showMarker;
- btn(d,'Save marker observation',()=>{
-  const g=selectedMarker();
-  if(!g||!status.value||!operator.value.trim()){feedback.textContent='Choose a marker, record what you observed and enter your name.';return;}
-  if(previewedMarker!==g&&status.value!=='Verification unavailable'){
-   feedback.textContent='Wait for the marker preview or record verification as unavailable.';return;
-  }
-  remember();
-  verification.alignment=verification.alignment.filter(row=>row.id!==g.id);
-  verification.alignment.push({id:g.id,classification:g.status||'Unclassified',status:status.value,notes:notes.value.trim(),...record()});
-  verification.decision=null;
-  showProgress();refreshGuided();
-  feedback.textContent='Marker observation saved. Record a new verification decision.';
- }).disabled=!gcps.length;
- btn(d,'Save verification decision',()=>{
-  if(!outcome.value||!reason.value.trim()||!operator.value.trim()){
-   feedback.textContent='Choose a decision and enter an explanation and your name.';return;
-  }
-  if(verification.alignment.some(row=>row.status==='Discrepancy observed')&&outcome.value!=='Further investigation required'){
-   feedback.textContent='A marker discrepancy is unresolved. Record Further investigation required.';return;
-  }
-  remember();
-  verification.decision={outcome:outcome.value,notes:reason.value.trim(),...record()};
-  refreshGuided();
-  feedback.textContent='Verification decision saved.';
- });
- btn(d,'Close',()=>d.close());
- d.addEventListener('close',()=>d.remove(),{once:true});
- showProgress();
- d.showModal();
+ d.showModal();render();
 }
 function goGuided(i){
  if(i>0&&!meta){open.click();return}
@@ -1131,6 +1213,7 @@ function goGuided(i){
  if(i===1&&!qa.conflict&&!hasBoundary()){classSelect.value='Total operational land';classSelect.dispatchEvent(new Event('change'));mode('area')}
  if(i===2&&!qa.conflict){if(boundaryKinds.has(classSelect.value)){classSelect.value='Grassland and landscaping';classSelect.dispatchEvent(new Event('change'))}mode(classGroups['Linear features'].includes(classSelect.value)?'line':'area')}
  refreshGuided();
+ if(i===5)openVerificationWizard();
 }
 function setGuided(on){
  guided=on;document.body.classList.toggle('guided',on);guidedBar.hidden=!on;guidedPanel.hidden=!on;
@@ -1295,7 +1378,8 @@ function gapWorkspace(){
 }
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.0 Beta — Human Acceptance Testing';
+modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint&&guidedStep===5&&!verification.decision)openVerificationWizard()});
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.1 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();

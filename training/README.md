@@ -6,11 +6,11 @@ Use the public Head Office demo from the application's welcome dialogue. These e
 
 ## Operator quick start
 
-In the V0.8 development build, Standard Mode opens **Verify survey** after loading imagery. Open **Survey Verification**, choose an imported marker and compare the crosshair with the physical target. Record the observation, your name and any notes. Aim to inspect at least three markers distributed across the site, including independent checkpoints where available.
+In V0.8.1 Beta, Standard Mode opens the verification wizard after importing a survey folder or the demo. Enter your name once. Compare the crosshair with each physical target in numerical order. Use **Confirm & Next** to retain the observation, or **Skip with Reason** when a useful check is unavailable.
 
 Record a decision and explanation before defining the boundary. For the public demo or desktop imagery without survey targets, choose **Verification unavailable** and explain why. If a physical target and imported point visibly disagree, record **Further investigation required**. Save the TALOS project to retain your checks. Advanced Mode opens the same records from **Survey Verification** in the header.
 
-The preview enlarges the raster pixels without improving resolution. Visual checks are separate from positional accuracy and processing report residuals. Physical marker dimensions and independent baseline measurements are outside this development increment.
+The overlay starts at 609.6 × 609.6 mm. Drag it into position, rotate using the top handle and resize using the green edge and corner handles. Check the explicit overlay confirmation only after fitting it to a visible target. Change the survey reference size in **Reference dimensions and notes** or override it for one marker. Zooming enlarges the raster pixels without improving resolution. The overlay estimates visible dimensions and does not establish positional accuracy or replace the independent baseline check, which is not included in this beta.
 
 1. Open TALOS Land Survey and choose **Load Demo Data**. Confirm the training banner and visible imagery.
 2. Expand **Advanced / survey QA** to review the map registration, source files and processing report. Record which control and registration files were supplied.
