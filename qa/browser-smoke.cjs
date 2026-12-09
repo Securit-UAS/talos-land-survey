@@ -114,6 +114,13 @@ async function run() {
     await find(recon,/Unique classified: 2080\.00/);
     await find(recon,/Unclassified: 7920\.00/);
     await find(recon,/Outside boundary: 1200\.00/);
+    await button('Measurement Review').click();
+    const progress=page.locator('#classification-progress');
+    await find('#classification-progress',/Percentage classified20\.8%/);
+    await find('#classification-progress',/Overlapping measurement area100\.00 m²/);
+    await button('Classify remaining land',progress).click();
+    await button('Cancel',page.getByRole('dialog')).click();
+    await button('Survey Workspace').click();
     await classify('Grassland and landscaping');
     await button('Fill gaps').click();
     const gaps=page.getByRole('dialog');
@@ -137,6 +144,8 @@ async function run() {
     await page.mouse.wheel(0,-160);
     const viewBeforeReview=JSON.parse(await saveDownload('Save project')).view;
     await button('Measurement Review').click();
+    await find('#classification-progress',/Percentage classified100\.0%/);
+    await find('#classification-progress',/Geometry review required: overlapping measurements; measurements outside/);
     assert.equal(await page.locator('main').isVisible(),false);
     assert.equal(await review.getByLabel('Classification for F004',{exact:true}).isEnabled(),false);
     await review.getByLabel('Select F005',{exact:true}).check();
@@ -205,6 +214,7 @@ async function run() {
     await report.getByRole('heading',{name:'Grouped measurement schedule'}).waitFor();
     assert.match(await report.locator('body').innerText(),/Desktop interpretation/);
     assert.match(await report.locator('body').innerText(),/Measured parcels/);
+    assert.match(await report.locator('body').innerText(),/Land classification progress/);
     const pdf=await report.pdf({preferCSSPageSize:true});
     assert.match(pdf.subarray(0,8).toString(),/^%PDF/);
     const loadTest=JSON.parse(saved);

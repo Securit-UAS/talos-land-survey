@@ -48,6 +48,36 @@ async function run() {
       survey.on('pageerror',error=>errors.push(error.message));
       const click=name=>survey.getByRole('button',{name,exact:true}).click();
       await survey.goto(process.env.TALOS_URL || 'http://127.0.0.1:8768/');
+      const hosted=await context.newPage();
+      hosted.on('pageerror',error=>errors.push(error.message));
+      const demoDir=pathModule.join(__dirname,'..','demo');
+      const reportName=(await fs.readdir(demoDir)).find(name=>name.endsWith('.pdf'));
+      const assets={
+        'Replacement imagery.TIFF':pathModule.join(fixture,'synthetic.tif'),
+        'Alignment.TFW':pathModule.join(fixture,'synthetic.tfw'),
+        'Field control.CSV':pathModule.join(fixture,'synthetic.csv'),
+        'Processing.PDF':pathModule.join(demoDir,reportName)
+      };
+      let ambiguous=true;
+      await hosted.route(url=>url.pathname.endsWith('/contents/demo'),route=>route.fulfill({
+        json:[...Object.keys(assets),'README.md',...(ambiguous?['Competing.tif']:[])].map(name=>({name,type:'file',sha:'fixture'})),
+        headers:{'Access-Control-Allow-Origin':'*'}
+      }));
+      await hosted.route(url=>url.pathname.includes('/demo/'),route=>route.fulfill({
+        path:assets[decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop())]
+      }));
+      await hosted.goto(process.env.TALOS_URL || 'http://127.0.0.1:8768/');
+      const load=hosted.getByRole('button',{name:'Load Demo Data'});
+      await load.click();
+      await hosted.getByText(/Multiple GeoTIFF files/).waitFor();
+      ambiguous=false;
+      await load.click();
+      await hosted.getByRole('heading',{name:/Marker 1 of 3 · P1 ·/}).waitFor();
+      await hosted.locator('#verification-wizard summary').filter({hasText:'Survey import summary'}).click();
+      await hosted.getByText('Replacement imagery.TIFF',{exact:true}).last().waitFor();
+      await hosted.getByText(/3 imported ·/).last().waitFor();
+      await hosted.getByText(/Imported · Survey team must confirm/).last().waitFor();
+      await hosted.getByRole('dialog').getByText('TRAINING DATA — NOT FOR COMMERCIAL USE',{exact:true}).waitFor();
       await survey.locator('input[webkitdirectory]').setInputFiles(fixture);
       await survey.getByRole('heading',{name:/Marker 1 of 3 · P1 ·/}).waitFor();
       await survey.getByText(/609.6 × 609.6 mm/).waitFor();

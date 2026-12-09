@@ -12,6 +12,10 @@ Record a decision and explanation before defining the boundary. For the public d
 
 The overlay starts at 609.6 × 609.6 mm. Drag it into position, rotate using the top handle and resize using the green edge and corner handles. Check the explicit overlay confirmation only after fitting it to a visible target. Change the survey reference size in **Reference dimensions and notes** or override it for one marker. Zooming enlarges the raster pixels without improving resolution. The overlay estimates visible dimensions and does not establish positional accuracy or replace the independent baseline check, which is not included in this beta.
 
+In V0.8.2 Beta, expand **Survey import summary** to check which files were read and how many markers were identified. Review & Group displays classified coverage within the operational boundary after exclusions. Overlaps count once toward completion and are flagged separately. Use **Classify remaining land** to preview and fill gaps.
+
+The hosted demo discovers files by extension each time it loads. Replace the old files in the GitHub demo folder with one approved training package and wait for GitHub Pages to publish it. Mixed-case extensions and arbitrary names are supported for imagery, world files, control CSV, processing PDF and TALOS project files. The supported approval metadata convention is `Survey_Info.json`. Hosted packages always remain training data even when companion files contain approval information.
+
 1. Open TALOS Land Survey and choose **Load Demo Data**. Confirm the training banner and visible imagery.
 2. Expand **Advanced / survey QA** to review the map registration, source files and processing report. Record which control and registration files were supplied.
 3. Expand **Survey details and review**. Record operator, reviewer, boundary provenance and a limitation such as “training boundary interpreted from imagery”.

@@ -95,9 +95,96 @@ $('tfw').onchange=async()=>{
   }catch(e){qa.tfw=e.message;qa.conflict=true}
   readiness();
 };
-folder.onchange=async()=>{if(busy||!allowReplace())return;busy=true;try{let list=[...folder.files].filter(f=>f.webkitRelativePath.split('/').length===2);const one=(re,required)=>{let a=list.filter(f=>re.test(f.name));if(a.length>1||required&&!a.length)throw Error('Expected exactly one '+re+' file in the main folder');return a[0]};const incoming={tiff:one(/\.tiff?$/i,true),tfw:one(/\.tfw$/i,false),csv:one(/\.csv$/i,false),pdf:one(/\.pdf$/i,false)};message.textContent='Loading map…';const previousMap=meta;assign('tiff',incoming.tiff);await $('tiff').onchange();if(incoming.tfw){assign('tfw',incoming.tfw);await $('tfw').onchange()}
-if(meta===previousMap||!meta||!fingerprint)throw Error('Map could not be loaded: '+$('status').textContent);
-files=incoming;if(!files.tfw)qa.tfw='Not supplied';if(files.csv){assign('csv',files.csv);await originalCsv();qa.control=gcps.length+' points; CRS requires survey team confirmation'}if(files.pdf){message.textContent='Reading processing report…';try{qa.report=parseReport(await pdfText(files.pdf));if(qa.report.site)$('site').value=qa.report.site;if(qa.report.capture){let d=new Date(qa.report.capture+' UTC');if(!isNaN(d))$('date').value=d.toISOString().slice(0,10)}for(let g of gcps){let escaped=g.id.replace(/[.*+?^$()|[\]\\]/g,'\\$&');if(new RegExp('(?:^|\\s)'+escaped+'[\\s_-]*checkpoint(?:\\s|$)','i').test(qa.report.text))g.status='Checkpoint'}controls();qa.reportMatch='Survey team must confirm exact processing revision'}catch(e){qa.reportError=e.message}}else qa.reportError='No report supplied';message.textContent='Verifying source files…';let hashes={};for(let [k,f] of Object.entries(files))if(f)hashes[k]=await hash(f);fingerprint=JSON.stringify(hashes);let manifest=list.find(f=>/^Survey_Info\.json$/i.test(f.name));if(manifest){let a=JSON.parse(await manifest.text());if(a.fingerprint===fingerprint&&a.approved===true&&a.reviewer&&a.tolerance>0&&a.horizontalRMSE>0&&a.horizontalRMSE<=a.tolerance)approval=a;else qa.approval='Manifest mismatch or invalid approval'}let saved=list.filter(f=>/\.talos\.json$/i.test(f.name));applyReportDetails();savedState=projectState();if(saved.length===1&&confirm('Resume saved project?')){try{await resume(saved[0])}catch(e){qa.resume=e.message;alert(e.message)}}else if(saved.length>1)qa.resume='Multiple saved projects; choose manually';readiness();draw();modal.close()}catch(e){message.textContent=e.message;readiness()}finally{busy=false}};
+function discoverPackage(list){
+  const one=(pattern,label,required=false)=>{
+    const candidates=list.filter(file=>pattern.test(file.name));
+    if(candidates.length>1)throw Error('Multiple '+label+' files: '+candidates.map(file=>file.name).join(', ')+'. Keep one and retry.');
+    if(required&&!candidates.length)throw Error('No '+label+' file found. Add one and retry.');
+    return candidates[0];
+  };
+  return {tiff:one(/\.tiff?$/i,'GeoTIFF',true),tfw:one(/\.tfw$/i,'world file'),
+    csv:one(/\.csv$/i,'ground control CSV'),pdf:one(/\.pdf$/i,'processing PDF'),
+    manifest:one(/^Survey_Info\.json$/i,'Survey_Info metadata'),project:one(/\.talos\.json$/i,'TALOS project')};
+}
+async function importControl(file){
+  const rows=parseCSV(await file.text());
+  const header=(rows.shift()||[]).map(cell=>cell.toLowerCase().replace(/[^a-z]/g,''));
+  const e=header.findIndex(cell=>cell.startsWith('easting')),n=header.findIndex(cell=>cell.startsWith('northing'));
+  const id=header.findIndex(cell=>/^(name|pointname|pointid|id|point)$/.test(cell));
+  const type=header.findIndex(cell=>/^(type|status|classification|pointtype)$/.test(cell));
+  if(e<0||n<0)throw Error('CSV requires Easting and Northing columns');
+  const imported=[];
+  for(const row of rows){
+    if(!row[e]?.trim()||!row[n]?.trim()||![+row[e],+row[n]].every(Number.isFinite))continue;
+    const name=row[id]?.trim()||String(imported.length+1),label=row[type]?.trim()||'';
+    const status=/checkpoint|check point/i.test(label+' '+name)?'Checkpoint':/^(gcp|ground control point)$/i.test(label)?'GCP':'Unclassified';
+    imported.push({id:name,p:[+row[e],+row[n]],status});
+  }
+  if(!imported.length)throw Error('No valid coordinate rows');
+  if(new Set(imported.map(point=>point.id)).size!==imported.length)throw Error('Duplicate marker identifiers');
+  gcps=imported;
+  return imported.length;
+}
+async function importPackage({manifest,project,...incoming},training){
+  message.textContent='Loading map…';
+  const previousMap=meta;
+  assign('tiff',incoming.tiff);
+  await $('tiff').onchange();
+  if(incoming.tfw){assign('tfw',incoming.tfw);await $('tfw').onchange()}
+  if(meta===previousMap||!meta||!fingerprint)throw Error('Map could not be loaded: '+$('status').textContent);
+  if(training){
+    qa.training='Hosted training data; independent validation not supplied';
+    setSurveyDetails({...readSurveyDetails(),type:'training'});
+  }
+  files=incoming;
+  if(!files.tfw)qa.tfw='Not supplied';
+  qa.control='No control supplied';
+  if(files.csv){
+    assign('csv',files.csv);
+    try{qa.control=(await importControl(files.csv))+' points; CRS requires survey team confirmation'}
+    catch(error){qa.control='Import failed: '+error.message}
+  }
+  if(files.pdf){
+    message.textContent='Reading processing report…';
+    try{
+      qa.report=parseReport(await pdfText(files.pdf));
+      if(qa.report.site)$('site').value=qa.report.site;
+      for(const point of gcps){
+        const escaped=point.id.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+        if(new RegExp('(?:^|\\s)'+escaped+'[\\s_-]*checkpoint(?:\\s|$)','i').test(qa.report.text))point.status='Checkpoint';
+      }
+      qa.reportMatch='Survey team must confirm exact processing revision';
+    }catch(error){qa.reportError=error.message}
+  }else qa.reportError='No report supplied';
+  if(!$('site').value)$('site').value=incoming.tiff.name.replace(/\.tiff?$/i,'');
+  message.textContent='Verifying source files…';
+  const hashes={};
+  for(const key of ['tiff','tfw','csv','pdf'])if(files[key])hashes[key]=await hash(files[key]);
+  fingerprint=JSON.stringify(hashes);
+  if(manifest&&!training){
+    try{
+      const a=JSON.parse(await manifest.text());
+      if(a.fingerprint===fingerprint&&a.approved===true&&a.reviewer&&a.tolerance>0&&a.horizontalRMSE>0&&a.horizontalRMSE<=a.tolerance)approval=a;
+      else qa.approval='Manifest mismatch or invalid approval';
+    }catch{qa.approval='Invalid Survey_Info metadata'}
+  }
+  applyReportDetails();
+  if(readSurveyDetails().captureDate)$('date').value=readSurveyDetails().captureDate;
+  savedState=projectState();
+  if(project&&confirm('Resume saved project?')){
+    try{await resume(project)}catch(error){qa.resume=error.message;alert(error.message)}
+  }
+  controls();readiness();schedule();draw();modal.close();
+}
+folder.onchange=async()=>{
+  if(busy||!allowReplace())return;
+  busy=true;
+  try{
+    const list=[...folder.files].filter(file=>file.webkitRelativePath.split('/').length===2);
+    await importPackage(discoverPackage(list),false);
+  }catch(error){message.textContent=error.message;readiness()}
+  finally{busy=false}
+};
 btn(advanced,'Prepare approval manifest',()=>{if(readSurveyDetails().type!=='aerial'||!fingerprint||qa.conflict||qa.tfw!=='Agrees'||!qa.report||!files.csv)return alert('Load and verify the complete survey package first.');let reviewer=prompt('Survey team reviewer name');if(!reviewer)return;let tolerance=Number(prompt('Agreed horizontal RMSE tolerance (cm)'));let horizontalRMSE=Number(prompt('Independently verified horizontal RMSE (cm); do not enter 3D RMS'));if(!(tolerance>0&&horizontalRMSE>0&&horizontalRMSE<=tolerance))return alert('Accuracy not accepted.');if(!confirm('Confirm exact report revision, BNG control, independent checkpoint suitability and map alignment?'))return;approval={approved:true,reviewer,tolerance,horizontalRMSE,fingerprint,date:new Date().toISOString()};download('Survey_Info.json',new Blob([JSON.stringify(approval,null,2)],{type:'application/json'}));readiness()});
 function props(){properties.replaceChildren();let f=features[selected];$('selected').value=String(selected);selectFeature();el('h2',f?'Selected feature':'Draw or select a feature',properties);if(!f){el('p','Click points, double-click to finish. Select a shape to edit its corners.',properties);return}let n=el('input','',properties);n.placeholder='Area name';n.value=f.name||f.kind;n.disabled=!!f.locked;n.onchange=()=>{remember();f.name=n.value;schedule();draw()};let k=el('select','',properties);kinds.forEach(x=>k.add(new Option(x,x)));k.value=kinds.includes(f.kind)?f.kind:'Custom';k.disabled=!!f.locked;k.onchange=()=>{let v=k.value==='Custom'?prompt('Custom classification',f.kind):k.value;if(!v){props();return}remember();f.kind=v;f.color=colors[kinds.indexOf(k.value)];schedule();draw();props()};el('p',measure(f).toFixed(2)+(f.type==='area'?' m²':' m'),properties);btn(properties,'Delete feature',()=>deleteFeature(selected)).disabled=!!f.locked}
 function hit(p,f){
@@ -134,6 +221,7 @@ async function resume(file){let p=JSON.parse(await file.text());if(p.version!==3
     observations.alignment.some(row=>!row || typeof row.id!=='string' || typeof row.status!=='string') ||
     (observations.decision!==null && typeof observations.decision?.outcome!=='string')))
     throw Error('Invalid survey verification records');
+  if(p.details?.type==='training')qa.training='Training project; independent validation not supplied';
   verification=observations || emptyVerification();
   features=p.features; gcps=p.gcps; resetWorkspace();
   for(const kind of p.hiddenKinds||[])hiddenKinds.add(kind);
@@ -207,7 +295,7 @@ function validHolePlacement(f){
   }catch{return false}
 }
 function areaMulti(m){return m.reduce((sum,p)=>sum+p.reduce((a,r,i)=>a+(i?-1:1)*measure({type:'area',points:r}),0),0)}
-function reconcile(){reconciliation.replaceChildren();el('h2','Land reconciliation',reconciliation);recon=null;if(!window.polygonClipping){el('p','Geometry library unavailable — reconciliation not verified.',reconciliation);return}try{let pc=window.polygonClipping,b=features.filter(f=>f.type==='area'&&boundaryKinds.has(f.kind)&&f.kind!=='Client-supplied ownership boundary');let operational=b.filter(f=>['Total operational land','Operational / occupied land'].includes(f.kind));if(operational.length)b=operational;else b=b.filter(f=>f.kind==='Total site extent'||f.kind==='Site boundary');let a=features.filter(f=>f.type==='area'&&!boundaryKinds.has(f.kind)&&f.kind!=='Excluded land'&&f.kind!=='Unclassified / requires review');let u=[],over=[];for(let f of a){let p=poly(f);if(u.length){let intersection=pc.intersection(u,p);if(intersection.length)over=over.length?pc.union(over,intersection):intersection;u=pc.union(u,p)}else u=p}el('p','Overlapping land: '+areaMulti(over).toFixed(2)+' m²',reconciliation);if(!b.length){el('p','Draw an operational boundary to check gaps.',reconciliation);recon={over};return}let extent=pc.union(...b.map(poly)),gross=areaMulti(extent),ex=features.filter(f=>f.type==='area'&&f.kind==='Excluded land');if(ex.length)extent=pc.difference(extent,...ex.map(poly));let gaps=u.length?pc.difference(extent,u):extent,outside=u.length?pc.difference(u,extent):[],total=areaMulti(extent),gap=areaMulti(gaps);recon={over,gaps,outside,extent};el('p','Gross operational land: '+gross.toFixed(2)+' m²',reconciliation);el('p','Excluded within operational land: '+(gross-total).toFixed(2)+' m²',reconciliation);el('p','Net operational land: '+total.toFixed(2)+' m²',reconciliation);el('p','Unique classified: '+(total-gap).toFixed(2)+' m²',reconciliation);el('p','Unclassified: '+gap.toFixed(2)+' m²',reconciliation);el('p','Outside boundary: '+areaMulti(outside).toFixed(2)+' m²',reconciliation);el('p',gap>0.001||areaMulti(over)>0.001||areaMulti(outside)>0.001?'Review required':'No discrepancies above 0.001 m² (geometry only)',reconciliation)}catch(e){el('p','Geometry review required: '+e.message,reconciliation)}}
+function reconcile(){reconciliation.replaceChildren();el('h2','Land reconciliation',reconciliation);recon=null;if(!window.polygonClipping){el('p','Geometry library unavailable — reconciliation not verified.',reconciliation);return}try{let pc=window.polygonClipping,b=features.filter(f=>f.type==='area'&&boundaryKinds.has(f.kind)&&f.kind!=='Client-supplied ownership boundary');let operational=b.filter(f=>['Total operational land','Operational / occupied land'].includes(f.kind));if(operational.length)b=operational;else b=b.filter(f=>f.kind==='Total site extent'||f.kind==='Site boundary');let a=features.filter(f=>f.type==='area'&&!boundaryKinds.has(f.kind)&&f.kind!=='Excluded land'&&f.kind!=='Unclassified / requires review');let u=[],over=[];for(let f of a){let p=poly(f);if(u.length){let intersection=pc.intersection(u,p);if(intersection.length)over=over.length?pc.union(over,intersection):intersection;u=pc.union(u,p)}else u=p}el('p','Overlapping land: '+areaMulti(over).toFixed(2)+' m²',reconciliation);if(!b.length){el('p','Draw an operational boundary to check gaps.',reconciliation);recon={over};return}let extent=pc.union(...b.map(poly)),gross=areaMulti(extent),ex=features.filter(f=>f.type==='area'&&f.kind==='Excluded land');if(ex.length)extent=pc.difference(extent,...ex.map(poly));let gaps=u.length?pc.difference(extent,u):extent,outside=u.length?pc.difference(u,extent):[],total=areaMulti(extent),gap=areaMulti(gaps);recon={over,gaps,outside,extent,gross,total,gap};el('p','Gross operational land: '+gross.toFixed(2)+' m²',reconciliation);el('p','Excluded within operational land: '+(gross-total).toFixed(2)+' m²',reconciliation);el('p','Net operational land: '+total.toFixed(2)+' m²',reconciliation);el('p','Unique classified: '+(total-gap).toFixed(2)+' m²',reconciliation);el('p','Unclassified: '+gap.toFixed(2)+' m²',reconciliation);el('p','Outside boundary: '+areaMulti(outside).toFixed(2)+' m²',reconciliation);el('p',gap>0.001||areaMulti(over)>0.001||areaMulti(outside)>0.001?'Review required':'No discrepancies above 0.001 m² (geometry only)',reconciliation)}catch(e){el('p','Geometry review required: '+e.message,reconciliation)}}
 const oldSchedule4=schedule;schedule=function(){oldSchedule4();refreshLayers();reconcile();for(let [i,tr] of [...$('rows').children].entries()){let f=features[i];if(!f)continue;tr.cells[0].textContent=(f.name||f.kind)+' · '+f.kind;tr.cells[0].onclick=()=>{if(!visible(f)||(draft.length&&!confirm('Discard the unfinished drawing?')))return;mode('edit');selected=i;props();draw()};let b=tr.querySelector('button');if(b){b.disabled=!!f.locked;b.onclick=()=>deleteFeature(i)}if(f.hidden)btn(tr.cells[3],'Show feature',()=>{remember();f.hidden=false;schedule();draw()})}};
 const oldDraw4=draw;draw=function(clean=false){let all=features,sel=selected;try{features=all.filter(visible);selected=features.indexOf(all[sel]);oldDraw4(clean)}finally{features=all;selected=sel}if(clean||!meta)return;if($('show').checked)for(let g of gcps){let [x,y]=screen(g.p);ctx.strokeStyle=g.status==='Checkpoint'?'#38bdf8':g.status==='GCP'?'#4ade80':'#fbbf24';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-9,y);ctx.lineTo(x-3,y);ctx.moveTo(x+3,y);ctx.lineTo(x+9,y);ctx.moveTo(x,y-9);ctx.lineTo(x,y-3);ctx.moveTo(x,y+3);ctx.lineTo(x,y+9);ctx.stroke()}if(recon)for(let [k,c] of [['over','#ff334477'],['gaps','#fbbf2444'],['outside','#a855f777']])for(let p of recon[k]||[]){ctx.beginPath();for(let ring of p){ring.forEach((q,i)=>{let [x,y]=screen(q);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.closePath()}ctx.fillStyle=c;ctx.fill('evenodd')}drawFeedback()};
 ready.style.cursor='pointer';ready.onclick=()=>{advanced.open=true;advanced.scrollIntoView({block:'nearest'})};
@@ -452,7 +540,28 @@ function closePicker(){pickerList.hidden=true;pickerTitle.setAttribute('aria-exp
 function renderClasses(){results.replaceChildren();let q=search.value.toLowerCase().trim();let groups=Object.entries(classGroups).sort(([a],[b])=>a==='Most Common'?-1:b==='Most Common'?1:a.localeCompare(b));let covered=new Set(groups.flatMap(([,v])=>v));groups.push(['Additional classifications',kinds.filter(k=>!covered.has(k))]);groups.sort(([a],[b])=>a==='Most Common'?-1:b==='Most Common'?1:a.localeCompare(b));for(let [group,items] of groups){if(q&&group==='Most Common')continue;let matches=items.filter(k=>kinds.includes(k)&&k.toLowerCase().includes(q)).sort((a,b)=>a.localeCompare(b));if(!matches.length)continue;let h=el('h4',group,results);h.style.cssText='margin:10px 4px 4px;color:#9caec5';for(let k of matches){let b=btn(results,'',()=>{if(draft.length&&!confirm('Discard unfinished drawing and change classification?'))return;classSelect.value=k;classSelect.dispatchEvent(new Event('change',{bubbles:true}));mode(classGroups['Linear features'].includes(k)?'line':'area');pickerRefresh();closePicker()});b.type='button';b.style.cssText='display:flex;align-items:center;width:100%;text-align:left;margin:2px 0;white-space:normal';swatch(b,k);b.append(k)}}if(!results.childElementCount)el('p','No matching classifications.',results)}
 search.addEventListener('input',renderClasses);document.addEventListener('pointerdown',e=>{if(!picker.contains(e.target))closePicker()});picker.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pickerList.hidden){e.preventDefault();closePicker();pickerTitle.focus()}});classSelect.addEventListener('change',pickerRefresh);pickerRefresh();closePicker();
 const schedule43=schedule;schedule=function(){schedule43();for(let [i,tr] of [...$('rows').children].entries()){let f=features[i];if(f&&tr.cells[0]){tr.cells[0].replaceChildren();let dot=swatch(tr.cells[0],f.kind);dot.style.background=f.color||dot.style.background;tr.cells[0].append(f.name&&f.name!==f.kind?f.name+' · '+f.kind:f.kind)}}};
-btn(modal,'Load Demo Data',async()=>{if(busy)return;if(!allowReplace())return;busy=true;message.textContent='Loading public training dataset…';try{const listing=await fetch('https://api.github.com/repos/Securit-UAS/talos-land-survey/contents/demo?ref=main',{cache:'no-store'});if(!listing.ok)throw Error('Cannot list demo folder (GitHub API '+listing.status+'). Try again later.');const entries=await listing.json();if(!Array.isArray(entries))throw Error('Invalid demo folder listing');const load=async(re,required=false)=>{let matches=entries.filter(f=>f.type==='file'&&re.test(f.name));if(matches.length>1||required&&!matches.length)throw Error('Demo folder requires '+(required?'exactly one':'at most one')+' '+re+' file');if(!matches.length)return null;let name=matches[0].name,response=await fetch('demo/'+encodeURIComponent(name),{cache:'no-store'});if(!response.ok)throw Error('Cannot load '+name+' — check Pages deployment');return new File([await response.blob()],name)};let [tiff,tfw,csv,pdf]=await Promise.all([load(/\.tiff?$/i,true),load(/\.tfw$/i),load(/\.csv$/i),load(/\.pdf$/i)]);const previousMap=meta;assign('tiff',tiff);await $('tiff').onchange();if(meta===previousMap||!meta||!fingerprint)throw Error('Demo map import failed');gcps=[];if(tfw){assign('tfw',tfw);await $('tfw').onchange()}else qa.tfw='Not supplied';if(csv){assign('csv',csv);await originalCsv()}else qa.control='No control supplied';if(pdf){try{qa.report=parseReport(await pdfText(pdf))}catch(e){qa.reportError=e.message}}files={tiff,...(tfw?{tfw}:{}),...(csv?{csv}:{}),...(pdf?{pdf}:{})};let hashes={};for(let [k,f] of Object.entries(files))hashes[k]=await hash(f);fingerprint=JSON.stringify(hashes);qa.training='Training demo; independent validation not supplied';setSurveyDetails({type:'training',imagerySource:tiff.name,resolution:(Math.abs(meta.dx)*100).toFixed(2)+' cm/px'});applyReportDetails();$('site').value='TALOS Training — Head Office';$('operator').value='';if(qa.report?.capture)$('date').value=readSurveyDetails().captureDate;controls();readiness();schedule();draw();savedState=projectState();modal.close();message.textContent='Demo loaded'}catch(e){message.textContent=e.message}finally{busy=false}});
+btn(modal,'Load Demo Data',async()=>{
+  if(busy||!allowReplace())return;
+  busy=true;
+  message.textContent='Loading public training dataset…';
+  try{
+    const listing=await fetch('https://api.github.com/repos/Securit-UAS/talos-land-survey/contents/demo?ref=main',{cache:'no-store'});
+    if(!listing.ok)throw Error('GitHub demo listing unavailable (HTTP '+listing.status+'). Retry later or use a local survey folder.');
+    const entries=await listing.json();
+    if(!Array.isArray(entries))throw Error('Invalid demo folder listing. Retry later or use a local survey folder.');
+    const selected=discoverPackage(entries.filter(entry=>entry.type==='file'));
+    const incoming={};
+    await Promise.all(Object.entries(selected).map(async ([key,entry])=>{
+      if(!entry)return;
+      const response=await fetch('demo/'+encodeURIComponent(entry.name)+(entry.sha?'?v='+encodeURIComponent(entry.sha):''),{cache:'no-store'});
+      if(!response.ok)throw Error('Could not load '+entry.name+'. Wait for GitHub Pages to publish the demo folder, then retry.');
+      incoming[key]=new File([await response.blob()],entry.name);
+    }));
+    await importPackage(incoming,true);
+    message.textContent='Demo loaded';
+  }catch(error){message.textContent=error.message;readiness()}
+  finally{busy=false}
+});
 
 
 const detailsInputs = {};
@@ -493,6 +602,23 @@ function applyReportDetails() {
   if (!qa.report?.capture) return;
   const capture = new Date(qa.report.capture + ' UTC');
   if (Number.isFinite(capture.getTime())) detailsInputs.captureDate.value = capture.toISOString().slice(0, 10);
+}
+function importOverview(parent){
+  el('h3','Survey import summary',parent);
+  const rows=[
+    ['Imagery',meta.file],['Survey',$('site').value||'Not recorded'],
+    ['Capture date',readSurveyDetails().captureDate||'Not available'],
+    ['CRS','British National Grid · EPSG:27700'+(qa.tfw?.startsWith('Applied')?' (assumed from world file)':'')],
+    ['Imagery resolution',Math.abs(meta.dx*100).toFixed(2)+' × '+Math.abs(meta.dy*100).toFixed(2)+' cm/px'],
+    ['World file',qa.tfw||'Not supplied'],['Ground control CSV',qa.control||'Not supplied'],
+    ['Markers',gcps.length+' imported · '+gcps.filter(g=>g.status==='GCP').length+' identified GCPs · '+gcps.filter(g=>g.status==='Checkpoint').length+' identified checkpoints'],
+    ['Processing report',qa.report?'Imported · '+qa.reportMatch:qa.reportError==='No report supplied'?'Not supplied':qa.reportError?'Import failed: '+qa.reportError:'Not supplied']
+  ];
+  for(const warning of ['approval','resume','fingerprintError'])if(qa[warning])rows.push(['Warning',qa[warning]]);
+  const list=el('dl','',parent);
+  for(const [label,value] of rows){el('dt',label,list);el('dd',value,list)}
+  if(qa.conflict)el('p','Warning: world-file alignment conflict.',parent);
+  if(isTraining())el('p',trainingMark,parent);
 }
 function reviewStatus(details) {
   if (details.reviewStatus === 'Reviewed' && (!details.reviewer.trim() || !details.reviewDate)) {
@@ -578,6 +704,43 @@ const sortOrder = options(actions, 'Sort measurement schedule', [
 ]);
 const reviewTable = el('div', '', review);
 reviewTable.className = 'review-schedule';
+const classificationProgress=el('section','',review);
+classificationProgress.className='review-panel';
+classificationProgress.id='classification-progress';
+reviewTable.before(classificationProgress);
+function drawClassificationProgress(parent,interactive=false){
+  if(interactive)parent.replaceChildren();
+  el('h2','Land classification progress',parent);
+  if(!recon?.extent||qa.conflict){
+    el('p',qa.conflict?'Resolve the imagery alignment conflict first.':'Classification progress unavailable. Check the operational boundary and geometry warnings.',parent);
+    for(const item of reconciliation.querySelectorAll('p'))el('p',item.textContent,parent);
+    return;
+  }
+  const {gross,total,gap}=recon,classified=Math.max(0,total-gap);
+  const remaining=total>0?Math.min(100,Math.max(0,gap/total*100)):null;
+  const overlap=areaMulti(recon.over),outside=areaMulti(recon.outside);
+  const pct=value=>value===null?'Not applicable':value.toFixed(1)+'%';
+  if(remaining!==null&&interactive){
+    const bar=el('progress','',parent);
+    bar.max=100;bar.value=100-remaining;
+    bar.setAttribute('aria-label','Percentage of net operational land classified');
+  }
+  const area=value=>value.toFixed(2)+' m²';
+  const list=el('dl','',parent);
+  for(const [label,value] of [
+    ['Total operational land area',area(gross)],['Excluded land area',area(gross-total)],
+    ['Net land requiring classification',area(total)],['Unique classified land area',area(classified)],
+    ['Remaining unclassified land area',area(gap)],['Percentage classified',pct(remaining===null?null:100-remaining)],
+    ['Percentage remaining',pct(remaining)],['Overlapping measurement area',area(overlap)],
+    ['Area measured outside the operational boundary',area(outside)]
+  ]){el('dt',label,list);el('dd',value,list)}
+  const warnings=[];
+  if(gap>.001)warnings.push('unclassified land remains');
+  if(overlap>.001)warnings.push('overlapping measurements');
+  if(outside>.001)warnings.push('measurements outside the classifiable boundary');
+  if(warnings.length)el('p','Geometry review required: '+warnings.join('; ')+'.',parent);
+  if(interactive)btn(parent,'Classify remaining land',gapWorkspace).disabled=gap<=.001;
+}
 let surveyView, hiddenSurveyNodes = [], zoomSelection = false;
 function toggleReview(on) {
   if (on && !meta) return alert('Load a survey first');
@@ -730,6 +893,7 @@ function updateReviewActions() {
 }
 function renderReview() {
   if (review.hidden) return;
+  drawClassificationProgress(classificationProgress,true);
   for (const f of reviewSelection) if (!features.includes(f)) reviewSelection.delete(f);
   const previousClass = classFilter.value;
   classFilter.replaceChildren(new Option('All classifications', ''));
@@ -966,6 +1130,7 @@ $('report').onclick = () => {
   el('figcaption', 'Map shows visible features and reconciliation shading. Red: overlap. Amber: gap. Purple: outside net operational land.', figure);
   el('h2', 'Operational land reconciliation', d.body);
   for (const item of reconciliation.querySelectorAll('p')) el('p', item.textContent, d.body);
+  drawClassificationProgress(d.body);
   el('h2', 'Individual measurement schedule', d.body);
   const individual = addTable(d.body, ['ID','Feature name','Classification','Group','Surface','Measurement']);
   for (const f of features) addRow(individual, [featureId(f), f.name === f.kind ? '—' : f.name || '—',
@@ -1037,6 +1202,8 @@ function openVerificationWizard(){
  const d=el('dialog','',document.body);d.id='verification-wizard';
  d.style.cssText='width:min(960px,95vw);max-height:92vh;overflow:auto';
  el('h2','Verify survey',d);
+ const summary=el('details','',d);el('summary','Survey import summary',summary);
+ importOverview(summary);
  const operator=labelled(d,'Operator');operator.value=verification.operator||$('operator').value;
  const body=el('section','',d),feedback=el('p','',d);feedback.setAttribute('role','status');
  let index=markers.findIndex(g=>!observation(g));
@@ -1254,12 +1421,32 @@ function refreshGuided(){
    (guidedStep===2&&['Measure line','Trace boundary'].includes(label)));
  }
 }
-const guidedSchedule=schedule;schedule=function(){guidedSchedule();refreshGuided()};
+const guidedSchedule=schedule;schedule=function(){
+ guidedSchedule();
+ if(!review.hidden)drawClassificationProgress(classificationProgress,true);
+ refreshGuided();
+};
 const guidedProps=props;props=function(){guidedProps();refreshGuided()};
-const guidedReadiness=readiness;readiness=function(){guidedReadiness();if(guided&&meta&&guidedStep===0)guidedStep=5;refreshGuided()};
+const overviewDetails=el('details','',advanced);el('summary','Survey import summary',overviewDetails);
+const overviewContent=el('div','',overviewDetails);
+const guidedReadiness=readiness;readiness=function(){
+ guidedReadiness();
+ overviewContent.replaceChildren();
+ if(meta)importOverview(overviewContent);
+ if(guided&&meta&&guidedStep===0)guidedStep=5;
+ refreshGuided();
+};
 reviewNav.addEventListener('click',()=>{if(guided){guidedStep=review.hidden?(!verification.decision?5:hasBoundary()?2:1):3;refreshGuided()}});
 const guidedReport=btn(reviewTools,'Generate report',()=>goGuided(4));guidedReport.className='guided-review-report';
 guidedStyle.textContent+='body:not(.guided) .guided-review-report{display:none}';
+guidedStyle.textContent+=`
+#classification-progress progress{width:100%;height:18px;appearance:none;border:none;border-radius:6px;overflow:hidden;background:#f59e0b;accent-color:#22c55e}
+#classification-progress progress::-webkit-progress-bar{background:#f59e0b}
+#classification-progress progress::-webkit-progress-value{background:#22c55e}
+#classification-progress progress::-moz-progress-bar{background:#22c55e}
+#classification-progress dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 20px}
+#classification-progress dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+`;
 
 /* V0.7.1 visual guided workspace; no changes to survey calculations. */
 const visualIcons={
@@ -1379,7 +1566,7 @@ function gapWorkspace(){
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint&&guidedStep===5&&!verification.decision)openVerificationWizard()});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.1 Beta — Human Acceptance Testing';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.2 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();
