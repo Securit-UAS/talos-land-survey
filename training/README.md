@@ -22,6 +22,10 @@ In V0.8.5 Beta, choose **Edit Operational Boundary** in Measure Land without lea
 
 Use **Select / edit** for midpoint editing on ordinary measurements, including lines and polygon holes. Disconnected areas are edited one feature at a time. Edits affect the selected feature only. Adjacent features remain as drawn, so use reconciliation and gap management after changing a shared edge.
 
+In V0.8.6 Beta, turn on **Precision Loupe** from the Measure Land sidebar. The white crosshair follows the cursor and the cyan ring shows the active snap target. The loupe requests a small window of source pixels and displays the current image source in its footer. Digital enlargement can make pixels easier to inspect, but does not create additional detail. While a new source window loads, the loupe uses the available overview or detail tile.
+
+In **Review & Group**, select one row, choose a matching criterion and click **Select matching**. Matching and bulk selection are restricted to visible results under the active filters. The review preview starts at the operational boundary and supports drag-to-pan, zoom and separate rotation. PNG and PDF maps frame the boundary independently of screen zoom, with outside-boundary QA context where present. **North-up map exports** is available in Generate Report and Advanced Mode. Exports request a source window capped at 4096 pixels on its longer side and use the overview if it cannot be read.
+
 The hosted demo discovers files by extension each time it loads. Replace the old files in the GitHub demo folder with one approved training package and wait for GitHub Pages to publish it. Mixed-case extensions and arbitrary names are supported for imagery, world files, control CSV, processing PDF and TALOS project files. The supported approval metadata convention is `Survey_Info.json`. Hosted packages always remain training data even when companion files contain approval information.
 
 1. Open TALOS Land Survey and choose **Load Demo Data**. Confirm the training banner and visible imagery.

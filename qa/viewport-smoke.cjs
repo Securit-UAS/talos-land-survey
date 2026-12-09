@@ -45,6 +45,14 @@ async function run(){
   assert.equal(fitted.inside,true);
   assert.ok(Math.abs(fitted.angle-Math.PI/6)<.03);
   assert.ok(Math.abs(fitted.area-648)<12);
+  await button('Precision Loupe').click();
+  await page.getByLabel('Loupe corner',{exact:true}).selectOption('top-left');
+  await page.getByLabel('Loupe magnification',{exact:true}).selectOption('4');
+  const loupe=page.locator('#precision-loupe');
+  const mapRect=await page.locator('#map').boundingBox();
+  await page.mouse.move(mapRect.x+mapRect.width*.52,mapRect.y+mapRect.height*.45);
+  await loupe.getByText(/4× · Native source/).waitFor();
+  assert.equal(await loupe.getAttribute('data-corner'),'top-left');
   const angle=page.getByRole('spinbutton',{name:'Manual map rotation (degrees)'});
   async function dragMidpoint(i,offset){
    const [from,to]=await page.evaluate(({i,offset})=>{
@@ -65,6 +73,8 @@ async function run(){
    assert.ok(Math.abs(state.angle-degrees*Math.PI/180)<1e-10,JSON.stringify({degrees,...state}));
    assert.ok(state.error<1e-8);
    assert.equal(state.area,fitted.area);
+   await page.mouse.move(mapRect.x+mapRect.width*.52,mapRect.y+mapRect.height*.45);
+   assert.equal(await loupe.isVisible(),true);
    await button('Fit operational boundary').click();
    await button('Edit Operational Boundary').click();
    const before=await page.evaluate(()=>({scale,ox,oy,mapAngle}));
@@ -119,6 +129,7 @@ async function run(){
   await button('Save project').click();
   const project=JSON.parse(await fs.readFile(await (await download).path(),'utf8'));
   assert.equal(project.view.mapAngle,Math.PI/4);
+  assert.deepEqual(project.loupe,{enabled:true,magnification:4,corner:'top-left'});
   assert.equal(project.features[0].points.length,5);
   assert.equal(project.details.type,'training');
   assert.equal(project.verification.observations.decision.outcome,'Skipped — Training Dataset');

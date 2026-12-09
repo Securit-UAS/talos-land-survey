@@ -149,6 +149,17 @@ async function run() {
     assert.equal(await page.locator('main').isVisible(),false);
     assert.equal(await review.getByLabel('Classification for F004',{exact:true}).isEnabled(),false);
     await review.getByLabel('Select F005',{exact:true}).check();
+    const matching=review.getByLabel('Match visible results by');
+    await matching.selectOption('name');
+    await button('Select matching',review).click();
+    assert.match(await review.innerText(),/selected ·.*Visible filtered results only/);
+    const hiddenClass=await review.getByLabel('Classification for F004',{exact:true}).inputValue();
+    await review.getByLabel('Filter by classification',{exact:true}).selectOption(hiddenClass);
+    await button('Select all visible results',review).click();
+    assert.equal(await review.getByLabel('Select F004',{exact:true}).isChecked(),false);
+    await button('Clear selection',review).click();
+    await review.getByLabel('Filter by classification',{exact:true}).selectOption('');
+    await review.getByLabel('Select F005',{exact:true}).check();
     await review.getByLabel('Select F006',{exact:true}).check();
     reply='Training parcels';
     await button('Group selected',review).click();
@@ -206,8 +217,13 @@ async function run() {
     await button('Undo',page.locator('#mapTools')).click();
     const annotated=await saveDownload('Annotated PNG'), clean=await saveDownload('Clean PNG');
     assert.equal(annotated.subarray(1,4).toString(),'PNG');
+    assert.equal(annotated.readUInt32BE(16),2400);
+    assert.equal(annotated.readUInt32BE(20),1500);
     assert.equal(clean.subarray(1,4).toString(),'PNG');
     assert.notDeepEqual(annotated,clean);
+    await page.mouse.move(bounds.x+bounds.width*.52,bounds.y+bounds.height*.5);
+    await page.mouse.wheel(0,-350);
+    assert.deepEqual(await saveDownload('Annotated PNG'),annotated,'export framing should ignore workspace zoom');
     const reportEvent=page.waitForEvent('popup');
     await button('Print / PDF report').click();
     const report=await reportEvent;
@@ -261,6 +277,18 @@ async function run() {
     assert.ok(Math.abs(await page.evaluate(()=>measure(features[3]))-2*Math.sqrt(149))<1e-8);
     await button('Undo',page.locator('#mapTools')).click();
     assert.equal(await page.evaluate(()=>measure(features[3])),20);
+    await button('Measurement Review').click();
+    for(const criterion of ['kind','surface','combined','name']){
+      await button('Clear selection',review).click();
+      await review.getByLabel('Select F002',{exact:true}).check();
+      await review.getByLabel('Match visible results by',{exact:true}).selectOption(criterion);
+      await button('Select matching',review).click();
+      assert.equal(await review.getByLabel('Select F003',{exact:true}).isChecked(),true);
+      assert.equal(await review.getByLabel('Select F004',{exact:true}).isChecked(),false);
+    }
+    await review.getByLabel('Select F004',{exact:true}).check();
+    assert.equal(await button('Group selected',review).isDisabled(),true);
+    await button('Survey Workspace').click();
     console.log('PASS geometry editing: rotated boundary reduction, locked boundary, hole midpoint, isolated component, snapped polyline and exact length.');
     const loadTest=JSON.parse(saved);
     loadTest.site='Synthetic schedule load test';

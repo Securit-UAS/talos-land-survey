@@ -220,7 +220,7 @@ const oldFinish=finish;finish=function(){if(!meta||qa.conflict)return;const type
   if(!['area','line','point'].includes(type)||!validPoints(draft,type))return;
   if(type==='area'&&!validRing(draft)){showHint('Use at least three distinct vertices. Check that polygon edges do not cross.');return}
   if(type==='area'&&samePoint(draft[0],draft.at(-1)))draft.pop();remember();oldFinish();selected=features.length-1;mode('edit');selected=features.length-1;draw();props()};$('finish').onclick=finish;
-$('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),verification:{schema:1,observations:verification},view:{scale,ox,oy,mapAngle,viewportPrepared,width:canvas.width,height:canvas.height}},null,2)],{type:'application/json'}))};
+$('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),verification:{schema:1,observations:verification},loupe:loupeSettings,view:{scale,ox,oy,mapAngle,viewportPrepared,width:canvas.width,height:canvas.height}},null,2)],{type:'application/json'}))};
 async function resume(file){let p=JSON.parse(await file.text());if(p.version!==3||!fingerprint||p.fingerprint!==fingerprint)throw Error('Saved project does not match this survey package');if(p.hiddenKinds!==undefined&&(!Array.isArray(p.hiddenKinds)||!p.hiddenKinds.every(k=>typeof k==='string')))throw Error('Invalid project layers');if(!Array.isArray(p.features)||!p.features.every(f=>f&&['area','line','point'].includes(f.type)&&typeof f.kind==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)&&validFeature(f)&&validHolePlacement(f)))throw Error('Invalid project geometry');
   if(!Array.isArray(p.gcps)||!p.gcps.every(g=>g&&typeof g.id==='string'&&validPoints([g.p],'point')))throw Error('Invalid project control points');
   const observations=p.verification?.observations;
@@ -231,6 +231,7 @@ async function resume(file){let p=JSON.parse(await file.text());if(p.version!==3
     throw Error('Invalid survey verification records');
   if(p.details?.type==='training'||observations?.decision?.outcome===skippedTraining)qa.training='Training project; independent validation not supplied';
   verification=observations || emptyVerification();
+  if(p.loupe)changeLoupe(p.loupe);
   features=p.features; gcps=p.gcps; resetWorkspace();
   for(const kind of p.hiddenKinds||[])hiddenKinds.add(kind);
   for(let k of ['site','operator','date'])$(k).value=p[k]||'';setSurveyDetails(p.details);savedState=projectState();readiness();if(p.view&&[p.view.scale,p.view.ox,p.view.oy].every(Number.isFinite)&&p.view.scale>0){({scale,ox,oy}=p.view);mapAngle=Number.isFinite(p.view.mapAngle)?p.view.mapAngle:0;viewportPrepared=p.view.viewportPrepared===true;if(Number.isFinite(p.view.width))ox+=(canvas.width-p.view.width)/2;if(Number.isFinite(p.view.height))oy+=(canvas.height-p.view.height)/2}selected=-1;draft=[];schedule();draw();props()}
@@ -830,6 +831,7 @@ function drawClassificationProgress(parent,interactive=false){
   if(interactive)btn(parent,'Classify remaining land',gapWorkspace).disabled=gap<=.001;
 }
 let surveyView, hiddenSurveyNodes = [], zoomSelection = false;
+let reviewView={angle:0,zoom:1,x:0,y:0};
 function toggleReview(on) {
   if (on && !meta) return alert('Load a survey first');
   if (on && draft.length) return alert('Finish or cancel the current drawing first');
@@ -837,6 +839,7 @@ function toggleReview(on) {
   review.hidden = !on;
   reviewNav.textContent = on ? 'Survey Workspace' : 'Measurement Review';
   if (on) {
+    reviewView={angle:mapAngle,zoom:1,x:0,y:0};zoomSelection=false;
     surveyView = {scale, ox, oy, width:canvas.width, height:canvas.height};
     hiddenSurveyNodes = [...document.querySelectorAll('main,#schedule')].filter(node => !node.hidden);
     hiddenSurveyNodes.forEach(node => node.hidden = true);
@@ -855,7 +858,8 @@ function toggleReview(on) {
     });
   }
 }
-function reviewChosen() { return features.filter(f => reviewSelection.has(f)); }
+function reviewChosen() { return reviewEligible().filter(f => reviewSelection.has(f)); }
+function reviewEligible(){return reviewFiltered().filter(visible)}
 function reviewFiltered() {
   const query = nameFilter.value.trim().toLowerCase();
   const list = features.filter(f => (!classFilter.value || f.kind === classFilter.value) &&
@@ -904,14 +908,24 @@ function setReviewSelection(list, checked) {
 const bulk = labelled(actions, 'Bulk classification', 'select');
 bulk.onchange = () => changeReviewClass(reviewChosen(), bulk.value);
 const selectClass = btn(reviewTools, 'Select filtered classification', () => {
-  if (classFilter.value) setReviewSelection(features.filter(f => f.kind === classFilter.value), true);
+  if (classFilter.value) setReviewSelection(reviewEligible(), true);
 });
-btn(reviewTools, 'Select all', () => setReviewSelection(features, true));
-btn(reviewTools, 'Select filtered rows', () => setReviewSelection(reviewFiltered(), true));
+const matching=options(actions,'Match visible results by',[
+ ['kind','Classification'],['surface','Surface material'],['name','Feature name'],['combined','Classification and surface material']
+]);
+const selectMatching=btn(reviewTools,'Select matching',()=>{
+ const [source]=reviewChosen();
+ if(!source||reviewChosen().length!==1)return;
+ const key=f=>matching.value==='combined'?JSON.stringify([f.kind,f.surface||surfaceOptions[0]]):
+  matching.value==='name'?(f.name||f.kind).trim().toLowerCase():matching.value==='surface'?f.surface||surfaceOptions[0]:f.kind;
+ setReviewSelection(reviewEligible().filter(f=>f.type===source.type&&key(f)===key(source)),true);
+});
+btn(reviewTools, 'Select all visible results', () => setReviewSelection(reviewEligible(), true));
 btn(reviewTools, 'Clear selection', () => { reviewSelection.clear(); renderReview(); });
-btn(reviewTools, 'Group selected', () => {
+const groupSelected=btn(reviewTools, 'Group selected', () => {
   const list = reviewChosen();
   if (list.length < 2) return alert('Select at least two features.');
+  if(new Set(list.map(f=>f.type)).size!==1)return alert('Select features with the same geometry type.');
   if (!editableReview(list)) return;
   const name = prompt('Group name')?.trim();
   if (!name) return;
@@ -920,6 +934,7 @@ btn(reviewTools, 'Group selected', () => {
   for (const f of list) { f.reviewGroup = id; f.reviewGroupName = name; }
   refreshReview();
 });
+const groupMap=btn(reviewTools,'Export selected map',()=>{const list=reviewChosen();if(list.length)exportMap(false,list)});
 btn(reviewTools, 'Ungroup selected', () => {
   const list = reviewChosen().filter(f => f.reviewGroup);
   if (!editableReview(list)) return;
@@ -927,20 +942,37 @@ btn(reviewTools, 'Ungroup selected', () => {
   for (const f of list) { delete f.reviewGroup; delete f.reviewGroupName; }
   refreshReview();
 });
-const zoomBtn = btn(reviewTools, 'Zoom to selected geometry', () => { zoomSelection = true; drawReview(); });
-btn(reviewTools, 'Fit preview', () => { zoomSelection = false; drawReview(); });
+function resetReviewFrame(){Object.assign(reviewView,{zoom:1,x:0,y:0})}
+const zoomBtn = btn(reviewTools, 'Zoom to selected geometry', () => { resetReviewFrame();zoomSelection = true; drawReview(); });
+btn(previewPanel, 'Fit Operational Boundary', () => { resetReviewFrame();zoomSelection = false; drawReview(); });
+btn(previewPanel, 'Rotate review left', () => { reviewView.angle-=Math.PI/12;drawReview(); });
+btn(previewPanel, 'Rotate review right', () => { reviewView.angle+=Math.PI/12;drawReview(); });
+for(const [label,factor] of [['Zoom review in',1.25],['Zoom review out',.8]])
+ btn(previewPanel,label,()=>{reviewView.zoom=Math.max(.25,Math.min(16,reviewView.zoom*factor));drawReview()});
+let reviewDrag=null;
+reviewCanvas.style.touchAction='none';
+reviewCanvas.onpointerdown=e=>{if(e.button!==0)return;reviewDrag=[e.clientX,e.clientY,reviewView.x,reviewView.y];reviewCanvas.setPointerCapture(e.pointerId)};
+reviewCanvas.onpointermove=e=>{
+ if(!reviewDrag)return;
+ const box=reviewCanvas.getBoundingClientRect();
+ reviewView.x=reviewDrag[2]+(e.clientX-reviewDrag[0])*reviewCanvas.width/box.width;
+ reviewView.y=reviewDrag[3]+(e.clientY-reviewDrag[1])*reviewCanvas.height/box.height;
+ drawReview();
+};
+reviewCanvas.onpointerup=reviewCanvas.onpointercancel=()=>{reviewDrag=null};
 const reviewUndo = btn(reviewTools, 'Undo', () => { restore(undoStack, redoStack); renderReview(); });
 const reviewRedo = btn(reviewTools, 'Redo', () => { restore(redoStack, undoStack); renderReview(); });
 btn(reviewTools, 'Save project', () => $('save').click());
 function drawReview() {
   const chosen = reviewChosen().filter(visible);
-  renderMap(reviewCanvas, chosen, {zoom:zoomSelection,compass:true});
+  renderMap(reviewCanvas, chosen, {frame:zoomSelection&&chosen.length?chosen:operationalBoundaries(),view:reviewView,compass:true});
 }
 function reviewCheckbox(parent, label, list) {
   const check = el('input', '', parent);
   check.type = 'checkbox';
   check.setAttribute('aria-label', label);
-  check.checked = list.every(f => reviewSelection.has(f));
+  check.disabled=!list.length;
+  check.checked = list.length>0&&list.every(f => reviewSelection.has(f));
   check.indeterminate = !check.checked && list.some(f => reviewSelection.has(f));
   check.onchange = () => setReviewSelection(list, check.checked);
 }
@@ -948,7 +980,7 @@ function reviewFeatureRow(body, f) {
   const row = el('tr', '', body), id = featureId(f);
   row.classList.toggle('highlighted', reviewSelection.has(f));
   row.classList.toggle('group-member', !!f.reviewGroup);
-  reviewCheckbox(el('td', '', row), 'Select ' + id, [f]);
+  reviewCheckbox(el('td', '', row), 'Select ' + id, visible(f)?[f]:[]);
   const nameCell = el('td', id + (f.locked ? ' · Locked' : '') + (visible(f) ? '' : ' · Hidden on map'), row);
   const name = el('input', '', nameCell);
   name.setAttribute('aria-label', 'Name for ' + id);
@@ -975,14 +1007,19 @@ function updateReviewActions() {
   const list = reviewChosen();
   bulk.disabled = !list.length || list.some(f => f.locked) || !!qa.conflict;
   zoomBtn.disabled = !list.some(visible);
+  selectMatching.disabled=list.length!==1;
+  groupSelected.disabled=list.length<2||new Set(list.map(f=>f.type)).size>1||list.some(f=>f.locked)||!!qa.conflict;
+  groupMap.disabled=!list.length||!!qa.conflict;
   reviewUndo.disabled = !undoStack.length;
   reviewRedo.disabled = !redoStack.length;
-  selectionInfo.textContent = list.length + ' selected · ' + formatTotals(groupMeasurements(list, measure)) + ' summed';
+  selectionInfo.textContent = list.length + ' selected · ' + formatTotals(groupMeasurements(list, measure)) + ' summed · Visible filtered results only';
+  if(new Set(list.map(f=>f.type)).size>1)selectionInfo.textContent+=' · Grouping requires one geometry type';
 }
 function renderReview() {
   if (review.hidden) return;
   drawClassificationProgress(classificationProgress,true);
-  for (const f of reviewSelection) if (!features.includes(f)) reviewSelection.delete(f);
+  const eligible=new Set(reviewEligible());
+  for (const f of reviewSelection) if (!eligible.has(f)) reviewSelection.delete(f);
   const previousClass = classFilter.value;
   classFilter.replaceChildren(new Option('All classifications', ''));
   for (const kind of [...new Set(features.map(f => f.kind))].sort((a,b) => a.localeCompare(b))) classFilter.add(new Option(kind, kind));
@@ -1005,7 +1042,7 @@ function renderReview() {
     const members = groups.get(id), row = el('tr', '', body);
     row.className = 'group-row';
     const name = members[0].reviewGroupName || 'Unnamed group';
-    reviewCheckbox(el('td', '', row), 'Select group ' + name, members);
+    reviewCheckbox(el('td', '', row), 'Select group ' + name, members.filter(f=>eligible.has(f)));
     const heading = el('td', '', row), collapsed = collapsedGroups.has(id);
     heading.colSpan = 3;
     const expand = btn(heading, (collapsed ? 'Expand ' : 'Collapse ') + name + ' (' + members.length + ')', () => {
@@ -1029,32 +1066,47 @@ function renderReview() {
   drawReview();
 }
 
-function renderMap(target, list, {zoom=false, annotated=false, currentView=false,compass=false} = {}) {
-  const c = target.getContext('2d'), w = target.width, h = target.height;
-  c.clearRect(0, 0, w, h);
-  if (!raster || !meta) return;
-  const rasterCorners=[[0,0],[meta.w,0],[meta.w,meta.h],[0,meta.h]].map(p=>orientedPixel(...p));
-  const xs=rasterCorners.map(p=>p[0]),ys=rasterCorners.map(p=>p[1]);
-  const z = Math.min(w / (Math.max(...xs)-Math.min(...xs)), h / (Math.max(...ys)-Math.min(...ys)));
-  let ratio = z, center = orientedPixel(meta.w / 2, meta.h / 2);
-  if (zoom && list.length) {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const f of list) for (const point of f.points) {
-      const [x,y] = orientedPixel(...pixel(point));
-      minX = Math.min(minX,x); minY = Math.min(minY,y);
-      maxX = Math.max(maxX,x); maxY = Math.max(maxY,y);
-    }
-    center = [(minX + maxX) / 2, (minY + maxY) / 2];
-    ratio = Math.max(z, Math.min(w / Math.max(1, maxX - minX), h / Math.max(1, maxY - minY), z * 10) * 0.8);
+function mapFrame(target,frame=[],view={}){
+  const {width:w,height:h}=target, {angle=mapAngle,zoom=1,x:panX=0,y:panY=0}=view;
+  const points=frame.length?frame.flatMap(f=>f.points.map(pixel)):[[0,0],[meta.w,0],[meta.w,meta.h],[0,meta.h]];
+  let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
+  for(const [u,v] of points){
+    const [x,y]=orientedPixel(u,v,angle);
+    l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
   }
-  if (currentView) {
-    ratio = scale;
-    center = [(canvas.width / 2 - ox) / scale, (canvas.height / 2 - oy) / scale];
+  const ratio=zoom*(frame.length?.84:.98)*Math.min(w/Math.max(1,r-l),h/Math.max(1,b-t));
+  return {angle,ratio,x:w/2-(l+r)*ratio/2+panX,y:h/2-(t+b)*ratio/2+panY};
+}
+function sourceBounds(target,{angle,ratio,x,y},padding=0){
+  const pts=[[0,0],[target.width,0],[target.width,target.height],[0,target.height]]
+    .map(([u,v])=>rotatePair((u-x)/ratio,(v-y)/ratio,-angle))
+    .map(([u,v])=>[u,v/Math.abs(meta.dy/meta.dx)]);
+  return [Math.max(0,Math.floor(Math.min(...pts.map(p=>p[0]))-padding)),
+    Math.max(0,Math.floor(Math.min(...pts.map(p=>p[1]))-padding)),
+    Math.min(meta.w,Math.ceil(Math.max(...pts.map(p=>p[0]))+padding)),
+    Math.min(meta.h,Math.ceil(Math.max(...pts.map(p=>p[1]))+padding))];
+}
+async function readSourceWindow(image,bounds,maxSide){
+  const [x,y,right,bottom]=bounds,w=right-x,h=bottom-y;
+  if(!image||w<=0||h<=0)return null;
+  const factor=Math.min(1,maxSide/Math.max(w,h)),pw=Math.max(1,Math.round(w*factor)),ph=Math.max(1,Math.round(h*factor));
+  const rgb=await image.readRGB({window:bounds,width:pw,height:ph,interleave:true});
+  const tile=el('canvas','');tile.width=pw;tile.height=ph;
+  const c=tile.getContext('2d'),pixels=c.createImageData(pw,ph);
+  for(let i=0;i<pw*ph;i++){
+    pixels.data[i*4]=rgb[i*3];pixels.data[i*4+1]=rgb[i*3+1];pixels.data[i*4+2]=rgb[i*3+2];pixels.data[i*4+3]=255;
   }
-  const x = w / 2 - center[0] * ratio, y = h / 2 - center[1] * ratio;
-  const at = point => orientedPixel(...pixel(point)).map((value, i) => value * ratio + (i ? y : x));
-  paintRaster(c,raster,0,0,meta.w,meta.h,ratio,x,y);
-  if(currentView&&detail?.meta===meta)paintRaster(c,detail.canvas,detail.x,detail.y,detail.w,detail.h,ratio,x,y);
+  c.putImageData(pixels,0,0);
+  return {image:tile,x,y,w,h,native:factor===1};
+}
+function renderMap(target,list,{zoom=false,annotated=false,compass=false,frame,view,projection,tile}={}){
+  const c=target.getContext('2d'),w=target.width,h=target.height;
+  c.clearRect(0,0,w,h);
+  if(!raster||!meta)return;
+  const {angle,ratio,x,y}=projection||mapFrame(target,frame||(zoom?list:[]),view);
+  const at=point=>orientedPixel(...pixel(point),angle).map((value,i)=>value*ratio+(i?y:x));
+  paintRaster(c,raster,0,0,meta.w,meta.h,ratio,x,y,angle);
+  if(tile)paintRaster(c,tile.image,tile.x,tile.y,tile.w,tile.h,ratio,x,y,angle);
   if (annotated && recon) for (const [key, color] of [['over','#ff334477'],['gaps','#fbbf2444'],['outside','#a855f777']]) {
     for (const rings of recon[key] || []) {
       c.beginPath();
@@ -1078,7 +1130,7 @@ function renderMap(target, list, {zoom=false, annotated=false, currentView=false
     c.lineWidth = 3;
     c.stroke();
   }
-  if (!annotated&&!currentView&&!compass) return;
+  if (!annotated&&!compass) return;
   c.font = 'bold 15px system-ui';
   c.lineJoin = 'round';
   const labels = [];
@@ -1096,7 +1148,7 @@ function renderMap(target, list, {zoom=false, annotated=false, currentView=false
   c.fillStyle = '#091320';
   c.fillRect(12,12,48,58);
   c.fillStyle = 'white';
-  c.save();c.translate(36,38);c.rotate(mapAngle);
+  c.save();c.translate(36,38);c.rotate(angle);
   c.beginPath();c.moveTo(0,-13);c.lineTo(-5,3);c.lineTo(0,0);c.lineTo(5,3);c.closePath();c.fill();
   c.restore();c.fillText('N',30,64);
   const metresPerPixel = Math.abs(meta.dx) / ratio;
@@ -1104,24 +1156,37 @@ function renderMap(target, list, {zoom=false, annotated=false, currentView=false
   const power = 10 ** Math.floor(Math.log10(maxLength));
   const metres = ([5,2,1].find(value => value * power <= maxLength) || 1) * power;
   const length = metres / metresPerPixel;
-  c.fillStyle = '#091320'; c.fillRect(12,h-46,Math.max(78,length+20),35);
-  c.fillStyle = 'white'; c.fillRect(22,h-23,length,3);
-  c.fillText(Number(metres.toPrecision(4)) + ' m',22,h-29);
+  const scaleX=Math.max(12,w-length-42);
+  c.fillStyle = '#091320'; c.fillRect(scaleX,h-59,Math.max(78,length+20),27);
+  c.fillStyle = 'white'; c.fillRect(scaleX+10,h-38,length,3);
+  c.fillText(Number(metres.toPrecision(4)) + ' m',scaleX+10,h-44);
 }
 
-function exportMap(clean) {
+const exportNorthUp=labelled(aside,'North-up map exports');exportNorthUp.type='checkbox';
+async function renderExport(output,list,clean=false,groupFrame){
+  const prior=meta;
+  const boundary=operationalBoundaries();
+  const frame=groupFrame||[...boundary,...((recon?.outside||[]).map(rings=>({points:rings[0]})))];
+  const projection=mapFrame(output,frame,{angle:exportNorthUp.checked?0:mapAngle});
+  let tile;
+  try{tile=await readSourceWindow(activeMapImage,sourceBounds(output,projection),4096)}catch{}
+  if(meta!==prior)return false;
+  renderMap(output,list,{annotated:!clean,compass:true,projection,tile});
+  return true;
+}
+async function exportMap(clean,group) {
   if (!meta || qa.conflict) return alert('Load imagery and resolve map alignment first.');
   const output = el('canvas', '');
-  output.width = canvas.width;
-  output.height = canvas.height;
-  renderMap(output, clean ? [] : features.filter(visible), {annotated:!clean,currentView:true});
+  output.width = 2400;
+  output.height = 1500;
+  if(!await renderExport(output,clean?[]:group||features.filter(visible),clean,group))return;
   if (isTraining()) {
     const c = output.getContext('2d');
     c.fillStyle = '#805b12'; c.fillRect(0,output.height-28,output.width,28);
     c.font = 'bold 13px system-ui'; c.fillStyle = 'white';
     c.fillText(trainingMark+(verification.decision?.outcome===skippedTraining?' · '+skippedTrainingNotice:''),12,output.height-9,output.width-24);
   }
-  output.toBlob(blob => { if (blob) download(clean ? 'clean-map.png' : 'annotated-map.png', blob); });
+  output.toBlob(blob => { if (blob) download(group?'group-map.png':clean?'clean-map.png':'annotated-map.png',blob); });
 }
 $('png').onclick = () => exportMap(false);
 $('clean').onclick = () => exportMap(true);
@@ -1142,7 +1207,7 @@ $('export').onclick = () => {
   download('measurements.csv', new Blob([scheduleCsv(rows)], {type:'text/csv;charset=utf-8'}));
 };
 
-$('report').onclick = () => {
+$('report').onclick = async () => {
   if (!meta || qa.conflict) return alert('Load imagery and resolve map alignment first.');
   const popup = window.open('', '_blank');
   if (!popup) return alert('Allow popups to open the survey report.');
@@ -1214,8 +1279,8 @@ $('report').onclick = () => {
       '. Reported processing statistics are separate from independent validation.', d.body);
   }
   const figure = el('figure', '', d.body), output = el('canvas', '');
-  output.width = 1400; output.height = 760;
-  renderMap(output, features.filter(visible), {annotated:true});
+  output.width = 2000; output.height = 1150;
+  if(!await renderExport(output,features.filter(visible)))return;
   const image = el('img', '', figure);
   image.src = output.toDataURL();
   image.alt = 'Annotated survey overview with feature IDs, grid north arrow and scale bar';
@@ -1347,8 +1412,125 @@ guidedStyle.textContent+=`
 const drawWithOrientation=draw;
 draw=function(clean=false){
  drawWithOrientation(clean);updateOrientation();
- if(!clean)drawGeometryEditor();
+ if(!clean){drawGeometryEditor();queueLoupe()}
 };
+const loupeDefaults={enabled:false,magnification:8,corner:'top-right'};
+let loupeSettings={...loupeDefaults},loupeCursor=null,loupeTile=null,loupeFrame=0,loupeTimer=0,loupeReading=false;
+function validLoupe(value){
+ return {enabled:value?.enabled===true,
+  magnification:[2,4,8,16].includes(value?.magnification)?value.magnification:8,
+  corner:['top-left','top-right','bottom-left','bottom-right'].includes(value?.corner)?value.corner:'top-right'};
+}
+try{loupeSettings=validLoupe(JSON.parse(localStorage.getItem('talos-loupe')))}catch{}
+const loupeBar=el('div','',aside);loupeBar.id='precision-controls';
+const loupeToggle=btn(loupeBar,'Precision Loupe',()=>changeLoupe({...loupeSettings,enabled:!loupeSettings.enabled}));
+const loupeMag=options(loupeBar,'Loupe magnification',[2,4,8,16].map(n=>[String(n),n+'×']));
+const loupeCorner=options(loupeBar,'Loupe corner',[
+ ['top-right','Top right'],['top-left','Top left'],['bottom-right','Bottom right'],['bottom-left','Bottom left']
+]);
+const loupe=el('figure','',stage);loupe.id='precision-loupe';
+const loupeCanvas=el('canvas','',loupe);loupeCanvas.width=loupeCanvas.height=224;
+loupeCanvas.setAttribute('aria-label','Cursor-centred survey imagery magnifier');
+const loupeCaption=el('figcaption','',loupe);
+loupeMag.onchange=()=>changeLoupe({...loupeSettings,magnification:Number(loupeMag.value)});
+loupeCorner.onchange=()=>changeLoupe({...loupeSettings,corner:loupeCorner.value});
+function changeLoupe(value,store=true){
+ loupeSettings=validLoupe(value);
+ loupeToggle.setAttribute('aria-pressed',String(loupeSettings.enabled));
+ loupeMag.value=String(loupeSettings.magnification);loupeCorner.value=loupeSettings.corner;
+ loupeMag.parentElement.hidden=loupeCorner.parentElement.hidden=!loupeSettings.enabled;
+ loupe.dataset.corner=loupeSettings.corner;
+ if(store)try{localStorage.setItem('talos-loupe',JSON.stringify(loupeSettings))}catch{}
+ queueLoupe();
+}
+guidedStyle.textContent+=`
+#precision-controls{display:flex;flex-wrap:wrap;gap:5px;background:#0b1b2df2;border-radius:6px;padding:4px}
+#precision-controls[hidden],#precision-controls label[hidden],#precision-loupe[hidden]{display:none}
+#precision-controls label{margin:0;display:flex;gap:4px;align-items:center;font-size:11px}
+#precision-controls button[aria-pressed=true]{background:#215283;color:white}
+#precision-loupe{position:absolute;z-index:3;width:min(230px,42%);margin:0;padding:3px;pointer-events:none;border:1px solid #75eaff;border-radius:7px;background:#0b1b2d;overflow:hidden}
+#precision-loupe[data-corner^=top]{top:140px}
+#precision-loupe[data-corner^=bottom]{bottom:58px}
+#precision-loupe[data-corner$=right]{right:10px}
+#precision-loupe[data-corner$=left]{left:10px}
+#precision-loupe canvas{position:static;display:block;width:100%;height:auto}
+#precision-loupe figcaption{padding:4px;color:#fff;font-size:11px}
+#map-orientation span:first-child{transform-origin:center}
+`;
+function queueLoupe(){
+ if(loupeFrame)return;
+ loupeFrame=requestAnimationFrame(()=>{loupeFrame=0;drawLoupe()});
+}
+canvas.addEventListener('pointermove',event=>{loupeCursor=[event.offsetX,event.offsetY];if(loupeSettings.enabled)queueLoupe()});
+canvas.addEventListener('pointerleave',()=>{loupeCursor=null;queueLoupe()});
+function loupeContains(tile,bounds){
+ return tile?.meta===meta&&tile.x<=bounds[0]&&tile.y<=bounds[1]&&tile.x+tile.w>=bounds[2]&&tile.y+tile.h>=bounds[3];
+}
+function queueLoupeTile(bounds){
+ if(loupeReading||loupeTimer||!activeMapImage)return;
+ loupeTimer=setTimeout(async()=>{
+  loupeTimer=0;
+  if(!loupeSettings.enabled||!loupeCursor)return;
+  const source=activeMapImage,survey=meta;
+  loupeReading=true;
+  try{
+   const tile=await readSourceWindow(source,bounds,768);
+   if(meta===survey&&tile)loupeTile={...tile,meta:survey};
+  }catch{if(meta===survey)loupeTile={meta:survey,failed:true}}
+  finally{loupeReading=false;queueLoupe()}
+ },60);
+}
+function drawLoupe(){
+ const allowed=!!meta&&(!guided||guidedStep===2);
+ loupeBar.hidden=!allowed;
+ loupe.hidden=!allowed||!loupeSettings.enabled||!loupeCursor;
+ if(loupe.hidden)return;
+ const [u,v]=loupeCursor,mag=loupeSettings.magnification,mid=loupeCanvas.width/2;
+ const [vertical,horizontal]=loupeSettings.corner.split('-');
+ const width=Math.min(230,stage.clientWidth*.42)+8,height=width+48;
+ const cursorInReservedCorner=(horizontal==='left'?u<width+22:u>stage.clientWidth-width-22)&&
+  (vertical==='top'?v>128&&v<140+height:v>stage.clientHeight-height-70);
+ loupe.dataset.corner=cursorInReservedCorner?vertical+'-'+(horizontal==='left'?'right':'left'):loupeSettings.corner;
+ const projection={angle:mapAngle,ratio:scale*mag,x:mid+(ox-u)*mag,y:mid+(oy-v)*mag};
+ const bounds=sourceBounds(loupeCanvas,projection), padded=sourceBounds(loupeCanvas,projection,96);
+ const native=loupeContains(loupeTile,bounds)?loupeTile:null;
+ if(!native&&!(loupeTile?.meta===meta&&loupeTile.failed)&&padded[2]>padded[0]&&padded[3]>padded[1])queueLoupeTile(padded);
+ const c=loupeCanvas.getContext('2d');
+ c.clearRect(0,0,2*mid,2*mid);c.imageSmoothingEnabled=false;
+ const rasterAt=(image,x,y,w,h)=>paintRaster(c,image,x,y,w,h,projection.ratio,projection.x,projection.y,projection.angle);
+ rasterAt(raster,0,0,meta.w,meta.h);
+ if(native)rasterAt(native.image,native.x,native.y,native.w,native.h);
+ else if(detail?.meta===meta)rasterAt(detail.canvas,detail.x,detail.y,detail.w,detail.h);
+ const point=p=>{const [x,y]=screen(p);return [mid+(x-u)*mag,mid+(y-v)*mag]};
+ function stroke(points,color,closed=false){
+  if(!points.length)return;
+  c.beginPath();points.forEach((p,i)=>i?c.lineTo(...point(p)):c.moveTo(...point(p)));
+  if(closed)c.closePath();c.strokeStyle=color;c.lineWidth=1.5;c.stroke();
+ }
+ for(const f of features)if(visible(f))for(const ring of featureRings(f))stroke(ring,f.color,f.type==='area');
+ const effective=hover?.p;
+ if(draft.length)stroke([...draft,effective||world(u,v)],'#fff');
+ if(hover?.route)stroke(hover.route,'#22d3ee');
+ const editing=editableFeature();
+ if(editing&&!editing.locked)eachEditHandle(editing,(p,i,part,midpoint)=>{
+  const [x,y]=point(p);c.beginPath();c.arc(x,y,midpoint?3:5,0,2*Math.PI);
+  c.fillStyle=midpoint?'#82eaffb3':'#fff';c.fill();
+ });
+ if(gesture?.edit&&gesture.preview)stroke(editedRing(gesture.edit,gesture.edit.midpoint?'insert':'move',gesture.preview),'#75eaff',gesture.edit.f.type==='area');
+ c.strokeStyle='#111';c.lineWidth=3;
+ c.beginPath();c.moveTo(mid-12,mid);c.lineTo(mid+12,mid);c.moveTo(mid,mid-12);c.lineTo(mid,mid+12);c.stroke();
+ c.strokeStyle='#fff';c.lineWidth=1;c.stroke();
+ let snapOutside=false;
+ if(effective){
+  const [x,y]=point(effective);
+  snapOutside=x<6||y<6||x>2*mid-6||y>2*mid-6;
+  c.beginPath();c.arc(Math.max(6,Math.min(2*mid-6,x)),Math.max(6,Math.min(2*mid-6,y)),5,0,2*Math.PI);
+  c.strokeStyle='#22d3ee';c.lineWidth=2;c.stroke();
+ }
+ const [east,north]=world(u,v);
+ loupeCaption.textContent=`${mag}× · ${native?.native?'Native source':native?'Resampled source':'Preview'}${projection.ratio>1?' · Digital enlargement':''} · E ${east.toFixed(2)} N ${north.toFixed(2)}`+(effective?' · '+(hover.label||'Snap target')+(snapOutside?' (off-view)':''):'');
+}
+changeLoupe(loupeSettings,false);
 const editPanel=el('section','',stage);
 editPanel.id='geometry-editor';editPanel.setAttribute('aria-label','Geometry editing');
 const editTitle=el('strong','',editPanel);
@@ -1731,8 +1913,8 @@ function refreshGuided(){
  for(const node of aside.children)node.classList.remove('guided-visible');
  const reveal=node=>{while(node&&node.parentElement!==aside)node=node.parentElement;if(node)node.classList.add('guided-visible')};
  if(guidedStep===0){for(const id of ['site','operator','date','tiff','project'])reveal($(id));reveal(surveyDetails)}
- if(guidedStep===2){reveal(picker);if(classSelect.value==='Custom')reveal($('custom'));if(selected>=0)reveal(properties)}
- if(guidedStep===4){reveal(surveyDetails);for(const id of ['site','operator','date'])reveal($(id))}
+ if(guidedStep===2){reveal(loupeBar);reveal(picker);if(classSelect.value==='Custom')reveal($('custom'));if(selected>=0)reveal(properties)}
+ if(guidedStep===4){reveal(surveyDetails);reveal(exportNorthUp);for(const id of ['site','operator','date'])reveal($(id))}
  guidedTitle.textContent=stepNames[guidedStep];
  guidedHint.textContent=['Open a survey folder or practise with the demo dataset.','Draw around the operational land. Click the starting corner to close the boundary.','Choose a classification, then click around each area. Snap is enabled automatically.','Select measurements to inspect, classify or group them.','Check the site details and review status before exporting.'][guidedStep];
  guidedActions.replaceChildren();
@@ -1904,7 +2086,7 @@ function gapWorkspace(){
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint&&guidedStep===5&&!verification.decision)openVerificationWizard()});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.5 Beta — Human Acceptance Testing';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.6 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();
