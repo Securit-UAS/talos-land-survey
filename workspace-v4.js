@@ -221,7 +221,7 @@ const oldFinish=finish;finish=function(){if(!meta||qa.conflict)return;const type
   if(type==='area'&&!validRing(draft)){showHint('Use at least three distinct vertices. Check that polygon edges do not cross.');return}
   if(type==='area'&&samePoint(draft[0],draft.at(-1)))draft.pop();remember();oldFinish();selected=features.length-1;mode('edit');selected=features.length-1;draw();props()};$('finish').onclick=finish;
 $('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),verification:{schema:1,observations:verification},loupe:loupeSettings,view:{scale,ox,oy,mapAngle,viewportPrepared,width:canvas.width,height:canvas.height}},null,2)],{type:'application/json'}))};
-async function resume(file){let p=JSON.parse(await file.text());if(p.version!==3||!fingerprint||p.fingerprint!==fingerprint)throw Error('Saved project does not match this survey package');if(p.hiddenKinds!==undefined&&(!Array.isArray(p.hiddenKinds)||!p.hiddenKinds.every(k=>typeof k==='string')))throw Error('Invalid project layers');if(!Array.isArray(p.features)||!p.features.every(f=>f&&['area','line','point'].includes(f.type)&&typeof f.kind==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)&&validFeature(f)&&validHolePlacement(f)))throw Error('Invalid project geometry');
+async function resume(file){let p=JSON.parse(await file.text());if(qa.conflict||p.version!==3||!fingerprint||p.fingerprint!==fingerprint)throw Error('Saved project does not match this survey package');if(p.hiddenKinds!==undefined&&(!Array.isArray(p.hiddenKinds)||!p.hiddenKinds.every(k=>typeof k==='string')))throw Error('Invalid project layers');if(!Array.isArray(p.features)||!p.features.every(f=>f&&['area','line','point'].includes(f.type)&&typeof f.kind==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)&&validFeature(f)&&validHolePlacement(f)))throw Error('Invalid project geometry');
   if(!Array.isArray(p.gcps)||!p.gcps.every(g=>g&&typeof g.id==='string'&&validPoints([g.p],'point')))throw Error('Invalid project control points');
   const observations=p.verification?.observations;
   if(p.verification && (p.verification.schema!==1 || !Array.isArray(observations?.alignment) ||
@@ -234,7 +234,7 @@ async function resume(file){let p=JSON.parse(await file.text());if(p.version!==3
   if(p.loupe)changeLoupe(p.loupe);
   features=p.features; gcps=p.gcps; resetWorkspace();
   for(const kind of p.hiddenKinds||[])hiddenKinds.add(kind);
-  for(let k of ['site','operator','date'])$(k).value=p[k]||'';setSurveyDetails(p.details);savedState=projectState();readiness();if(p.view&&[p.view.scale,p.view.ox,p.view.oy].every(Number.isFinite)&&p.view.scale>0){({scale,ox,oy}=p.view);mapAngle=Number.isFinite(p.view.mapAngle)?p.view.mapAngle:0;viewportPrepared=p.view.viewportPrepared===true;if(Number.isFinite(p.view.width))ox+=(canvas.width-p.view.width)/2;if(Number.isFinite(p.view.height))oy+=(canvas.height-p.view.height)/2}selected=-1;draft=[];schedule();draw();props()}
+  for(let k of ['site','operator','date'])$(k).value=p[k]||'';setSurveyDetails(p.details);savedState=projectState();readiness();if(p.view&&[p.view.scale,p.view.ox,p.view.oy].every(Number.isFinite)&&p.view.scale>0){({scale,ox,oy}=p.view);mapAngle=Number.isFinite(p.view.mapAngle)?p.view.mapAngle:0;viewportPrepared=p.view.viewportPrepared===true;if(Number.isFinite(p.view.width))ox+=(canvas.width-p.view.width)/2;if(Number.isFinite(p.view.height))oy+=(canvas.height-p.view.height)/2}selected=-1;draft=[];schedule();draw();props();if(guided){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}}
 $('project').onchange=async()=>{const input=$('project');try{if(input.files[0]&&allowReplace())await resume(input.files[0])}catch(e){alert(e.message)}finally{input.value=''}};
 
 const library=[['Total site extent','#ef4444'],['Operational / occupied land','#f97316'],['Client-supplied ownership boundary','#e2e8f0'],['Main building footprint','#2563eb'],['Ancillary building','#60a5fa'],['Temporary structure','#818cf8'],['Other permanent structure','#6366f1'],['Footpaths and pedestrian areas','#cbd5e1'],['Service yards and loading areas','#b45309'],['General hardstanding','#f59e0b'],['Unsurfaced tracks','#a16207'],['Maintained grassland','#4ade80'],['Rough grassland','#84cc16'],['Woodland','#166534'],['Scrub and vegetation','#65a30d'],['Formal gardens and planting','#a3e635'],['Agricultural land','#ca8a04'],['Bare ground','#a8a29e'],['Natural grass sports pitch','#10b981'],['Artificial sports pitch','#14b8a6'],['Playground','#fb923c'],['Outdoor courts','#f43f5e'],['Other recreational land','#2dd4bf'],['Standing water','#0ea5e9'],['Watercourse','#38bdf8'],['Drainage / attenuation basin','#0891b2'],['Wetland','#155e75'],['Cemetery and burial grounds','#7c3aed'],['Memorial gardens','#c084fc'],['Utilities and infrastructure','#eab308'],['Vacant or unused land','#78716c'],['Construction / development land','#b91c1c'],['Unclassified / requires review','#9ca3af'],['Hedge','#65a30d'],['Kerb','#cbd5e1'],['Drainage channel','#0891b2'],['Retaining wall','#a16207'],['Road centreline','#64748b'],['General distance','#ffffff']];
@@ -1414,10 +1414,10 @@ draw=function(clean=false){
  drawWithOrientation(clean);updateOrientation();
  if(!clean){drawGeometryEditor();queueLoupe()}
 };
-const loupeDefaults={enabled:false,magnification:8,corner:'top-right'};
+const loupeDefaults={enabled:true,magnification:8,corner:'top-right'};
 let loupeSettings={...loupeDefaults},loupeCursor=null,loupeTile=null,loupeFrame=0,loupeTimer=0,loupeReading=false;
 function validLoupe(value){
- return {enabled:value?.enabled===true,
+ return {enabled:value?.enabled!==false,
   magnification:[2,4,8,16].includes(value?.magnification)?value.magnification:8,
   corner:['top-left','top-right','bottom-left','bottom-right'].includes(value?.corner)?value.corner:'top-right'};
 }
@@ -1919,9 +1919,10 @@ function refreshGuided(){
  guidedHint.textContent=['Open a survey folder or practise with the demo dataset.','Draw around the operational land. Click the starting corner to close the boundary.','Choose a classification, then click around each area. Snap is enabled automatically.','Select measurements to inspect, classify or group them.','Check the site details and review status before exporting.'][guidedStep];
  guidedActions.replaceChildren();
  const action=(label,fn)=>btn(guidedActions,label,fn);
- if(guidedStep===0){action('Open survey / demo',()=>open.click());if(meta)action('Continue to verification',()=>goGuided(5))}
+ if(guidedStep===0){action('Open survey / demo',()=>open.click());if(meta){action('Load saved project',()=>$('project').click()).disabled=!fingerprint||busy;action('Continue to verification',()=>goGuided(5))}}
  if(guidedStep===5){
   guidedHint.textContent='Inspect the survey markers and record a decision before defining the boundary.';
+  action('Load saved project',()=>$('project').click()).disabled=!fingerprint||busy;
   action('Open Survey Verification',openVerification);
   trainingSkip(guidedActions);
   if(verification.decision)action('Continue to boundary',()=>goGuided(1));
@@ -2085,8 +2086,8 @@ function gapWorkspace(){
 }
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
 setGuided(guided);
-modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint&&guidedStep===5&&!verification.decision)openVerificationWizard()});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.6 Beta — Human Acceptance Testing';
+modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.8.7 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();
