@@ -194,7 +194,7 @@ folder.onchange=async()=>{
     const list=[...folder.files].filter(file=>file.webkitRelativePath.split('/').length===2);
     await importPackage(discoverPackage(list),false);
   }catch(error){message.textContent=error.message;readiness()}
-  finally{busy=false}
+  finally{busy=false;folder.value=''}
 };
 btn(advanced,'Prepare approval manifest',()=>{if(readSurveyDetails().type!=='aerial'||!fingerprint||qa.conflict||qa.tfw!=='Agrees'||!qa.report||!files.csv)return alert('Load and verify the complete survey package first.');let reviewer=prompt('Survey team reviewer name');if(!reviewer)return;let tolerance=Number(prompt('Agreed horizontal RMSE tolerance (cm)'));let horizontalRMSE=Number(prompt('Independently verified horizontal RMSE (cm); do not enter 3D RMS'));if(!(tolerance>0&&horizontalRMSE>0&&horizontalRMSE<=tolerance))return alert('Accuracy not accepted.');if(!confirm('Confirm exact report revision, BNG control, independent checkpoint suitability and map alignment?'))return;approval={approved:true,reviewer,tolerance,horizontalRMSE,fingerprint,date:new Date().toISOString()};download('Survey_Info.json',new Blob([JSON.stringify(approval,null,2)],{type:'application/json'}));readiness()});
 function props(){properties.replaceChildren();let f=features[selected];$('selected').value=String(selected);selectFeature();el('h2',f?'Selected feature':'Draw or select a feature',properties);if(!f){el('p','Click points, double-click to finish. Select a shape to edit its corners.',properties);return}let n=el('input','',properties);n.placeholder='Area name';n.value=f.name||f.kind;n.disabled=!!f.locked;n.onchange=()=>{remember();f.name=n.value;schedule();draw()};let k=el('select','',properties);kinds.forEach(x=>k.add(new Option(x,x)));k.value=kinds.includes(f.kind)?f.kind:'Custom';k.disabled=!!f.locked;k.onchange=()=>{let v=k.value==='Custom'?prompt('Custom classification',f.kind):k.value;if(!v){props();return}remember();f.kind=v;f.color=colors[kinds.indexOf(k.value)];schedule();draw();props()};el('p',measure(f).toFixed(2)+(f.type==='area'?' m²':' m'),properties);btn(properties,'Delete feature',()=>deleteFeature(selected)).disabled=!!f.locked}
@@ -944,7 +944,7 @@ const groupSelected=btn(reviewTools, 'Group selected', () => {
   remember();
   const id = destination||crypto.randomUUID();
   for (const f of list) { f.reviewGroup = id; f.reviewGroupName = name; }
-  if(academyMode&&existing.length>1)academyMerged=true;
+  if(academyMode&&existing.length>1&&list.some(f=>f.kind==='Car parking')&&list.some(f=>/^(Main building footprint|Building footprint)$/.test(f.kind)))academyMerged=true;
   collapsedGroups.add(id);knownReviewGroups.add(id);reviewSelection.clear();groupNameEdited=false;classFilter.value='';zoomSelection=false;
   refreshReview();
 });
@@ -1472,6 +1472,7 @@ guidedStyle.textContent+=`
 const drawWithOrientation=draw;
 draw=function(clean=false){
  drawWithOrientation(clean);updateOrientation();
+ const shade=$('boundary-shade');if(shade&&Number(shade.value)!==boundaryShade)shade.value=boundaryShade;
  if(meta&&!clean)shadeOutside(ctx,canvas.width,canvas.height,screen);
  if(!clean){drawGeometryEditor();queueLoupe()}
 };
@@ -1776,7 +1777,7 @@ function openVerificationWizard(){
    const reason=labelled(body,'Decision explanation');
    decision.value=verification.decision?.outcome||(!markers.length?'Verification unavailable':'');
    reason.value=verification.decision?.notes||'';
-   decision.onchange=reason.oninput=edit;
+   for(const field of [decision,reason])field.oninput=()=>{edit();if(field.value.trim())field.classList.remove('missing-required','required-flash')};
    btn(body,'Confirm decision & continue',()=>{
     if(!decision.value||!reason.value.trim()||!operator.value.trim()){
      feedback.textContent='Enter your name, decision and explanation.';requireField(!operator.value.trim()?operator:!decision.value?decision:reason);return;
@@ -1896,7 +1897,7 @@ function openVerificationWizard(){
     if(lock.checked)shape.w=shape.h=Math.max(.001,s.w+(dw+dh)/2);
     else{shape.w=Math.max(.001,s.w+dw);shape.h=Math.max(.001,s.h+dh)}
    }
-   edit();paint();
+   view.dataset.adjusted='true';edit();paint();
   };
   view.onpointerup=view.onpointercancel=()=>{drag=null};
   const actions=el('div','',body);actions.className='verification-actions';
@@ -2147,9 +2148,15 @@ function gapWorkspace(){
  route.onchange=rebuild;rebuild();d.showModal();
 }
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
+let maskRevision,maskUnion=[];
 function shadeOutside(c,w,h,at){
- const bounds=operationalBoundaries();if(!boundaryShade||!bounds.length)return;
- let union;try{union=polygonClipping.union(...bounds.map(f=>featureRings(f).map(r=>[...r,r[0]])))}catch{return}
+ if(!boundaryShade)return;
+ if(maskRevision!==recon){
+  maskRevision=recon;
+  const bounds=operationalBoundaries();
+  try{maskUnion=bounds.length?polygonClipping.union(...bounds.map(poly)):[]}catch{maskUnion=[]}
+ }
+ const union=maskUnion;if(!union.length)return;
  c.save();c.beginPath();c.rect(0,0,w,h);for(const polygon of union)for(const ring of polygon){ring.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.closePath()}c.fillStyle='rgba(8,17,30,'+boundaryShade/100+')';c.fill('evenodd');c.restore();
 }
 let academyReport=false,academyMerged=false,academyLoop=()=>{};
@@ -2177,11 +2184,30 @@ if(academyMode){
  const practiceAreas=()=>features.filter(f=>f.type==='area'&&!boundaryKinds.has(f.kind));
  const buildingAreas=()=>practiceAreas().filter(f=>/^(Main building footprint|Building footprint)$/.test(f.kind));
  const parkingAreas=()=>practiceAreas().filter(f=>f.kind==='Car parking');
- const practiceKind=()=>buildingAreas().length<2?'Building footprint':'Car parking';
+ let lastPracticeRevision,practiceResult={building:0,parking:0};
+ function practiceProgress(){
+  if(lastPracticeRevision===recon)return practiceResult;
+  lastPracticeRevision=recon;
+  const count=list=>{
+   if(!recon?.extent?.length)return 0;
+   const clean=[];
+   for(const f of list){
+    try{
+     const polygon=poly(f),area=measure(f);
+     if(area<3||areaMulti(polygonClipping.intersection(polygon,recon.extent))<area*.95)continue;
+     if(clean.some(other=>areaMulti(polygonClipping.intersection(polygon,other))>Math.max(.05,area*.01)))continue;
+     clean.push(polygon);
+    }catch{}
+   }
+   return clean.length;
+  };
+  return practiceResult={building:count(buildingAreas()),parking:count(parkingAreas())};
+ }
+ const practiceKind=()=>practiceProgress().building<2?'Building footprint':'Car parking';
  const practiceText=()=>buildingAreas().length<2?'Select Building footprint and trace '+(buildingAreas().length?'a second separate building':'the outline of the main building')+'. Click your starting point to finish.':'Select Car parking and outline '+(parkingAreas().length?'another separate parking block':'a complete group of parking bays')+'. Do not draw individual bays. A path or grass strip separates parking blocks; draw each block separately.';
  function completed(){
   return [!!meta,!!verification.decision,hasBoundary(),
-   buildingAreas().length>=2&&parkingAreas().length>=2,
+   practiceProgress().building>=2&&practiceProgress().parking>=2,
    academyMerged,academyReport];
  }
  function navigate(index){
@@ -2206,7 +2232,7 @@ if(academyMode){
  const coachRing=el('div','',document.body);coachRing.id='academy-coach-ring';coachRing.setAttribute('aria-hidden','true');
  const coachSvg=document.createElementNS('http://www.w3.org/2000/svg','svg');coachSvg.setAttribute('viewBox','0 0 100 100');coachSvg.setAttribute('preserveAspectRatio','none');
  const coachEllipse=document.createElementNS('http://www.w3.org/2000/svg','ellipse');for(const [k,v] of Object.entries({cx:50,cy:50,rx:47,ry:45,pathLength:100}))coachEllipse.setAttribute(k,v);coachSvg.append(coachEllipse);coachRing.append(coachSvg);
- let coachTarget=null,coachAllowed=[],coachPhase='';
+ let coachTarget=null,coachAllowed=[],coachFrame=0;
  const shown=n=>!!n&&n.getClientRects().length>0&&!n.closest('[hidden]')&&!n.disabled;
  const buttonIn=(root,re)=>[...root.querySelectorAll('button')].find(b=>shown(b)&&re.test(b.textContent.trim()));
  function groupPracticeText(){const groups=new Set(practiceAreas().map(f=>f.reviewGroup).filter(Boolean));return groups.size<2?'Select '+(groups.size?'Car parking':'Building footprint')+' in the classification selector. Check the highlighted shapes, then click Group selected.':'Select both group rows using their tick boxes, then click Merge selected groups.'}
@@ -2215,15 +2241,35 @@ if(academyMode){
   const status=completed();let target=null,allowed=[];
   if(lesson===3||lesson===4)guidance.textContent='Your task: '+(lesson===3?practiceText():groupPracticeText());
   if(dialog){
-   if(dialog===modal){target=demoLaunch;allowed=[demoLaunch]}
-   else {allowed=[dialog];const name=dialog.querySelector('input[aria-label="Operator"]');target=name&&!name.value.trim()?name:buttonIn(dialog,/Confirm & Next|Confirm decision & continue/)}
-  }else if(status[lesson]&&lesson<5){target=next;allowed=[next]}
-  else if(lesson===0){target=buttonIn(guidedActions,/Open survey|Load survey|Open demo/i);allowed=[target,open]}
+   if(dialog===modal){target=demoLaunch;allowed=[demoLaunch,buttonIn(dialog,/Close \/ manual import/)]}
+   else {
+    allowed=[dialog];
+    const name=dialog.querySelector('input[aria-label="Operator"]');
+    const alignment=dialog.querySelector('.alignment-cards [aria-pressed=true]');
+    const adjust=dialog.querySelector('canvas[aria-label="Interactive survey marker overlay"]');
+    const acknowledgement=dialog.querySelector('input[aria-label="I checked the overlay against the visible marker"]');
+    const decision=dialog.querySelector('select[aria-label="Verification decision"]');
+    const reason=dialog.querySelector('input[aria-label="Decision explanation"]');
+    target=name&&!name.value.trim()?name:adjust&&!alignment?buttonIn(dialog,/^Aligned/):adjust&&acknowledgement&&!acknowledgement.disabled&&!acknowledgement.checked?(adjust.dataset.adjusted?acknowledgement:adjust):
+     decision&&!decision.value?decision:reason&&!reason.value.trim()?reason:buttonIn(dialog,/Confirm & Next|Confirm decision & continue/);
+   }
+  }else if(lesson===0){target=buttonIn(guidedActions,/Open survey|Load survey|Open demo/i);allowed=[target,open]}
   else if(lesson===1){target=buttonIn(guidedActions,/Open Survey Verification/);allowed=[target]}
   else if(lesson===2){target=canvas;allowed=[canvas,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Move map|Draw area|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing/)]}
-  else if(lesson===3){target=draft.length||classSelect.value===practiceKind()||(practiceKind()==='Building footprint'&&classSelect.value==='Main building footprint')?canvas:classSelect;allowed=[canvas,picker,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Redo|Move map|Draw area|Trace boundary|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing|Fill gaps/)]}
-  else if(lesson===4){const groups=new Set(practiceAreas().map(f=>f.reviewGroup).filter(Boolean));const chosen=reviewChosen();target=chosen.length>=2&&!groupSelected.disabled?groupSelected:groups.size>=2?reviewTable:classFilter;allowed=[reviewTable,reviewCanvas,classFilter,groupName,groupSelected,reviewUndo,reviewRedo]}
-  else if(lesson===5&&!status[5]){target=buttonIn(guidedActions,/Generate PDF report/);allowed=[target]}
+  else if(lesson===3){
+   const areaTools=[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Redo|Move map|Draw area|Trace boundary|Fit map|Select \/ edit/.test(b.textContent));
+   target=draft.length||classSelect.value===practiceKind()||(practiceKind()==='Building footprint'&&classSelect.value==='Main building footprint')?canvas:pickerList.hidden?pickerTitle:buttonIn(pickerList,new RegExp('^'+practiceKind()+'$'))||search;
+   allowed=[canvas,picker,...areaTools,...[...guidedActions.querySelectorAll('button')].filter(b=>/Cancel drawing|Fill gaps|Edit Operational Boundary/.test(b.textContent)),$('geometry-editor'),properties];
+  }
+  else if(lesson===4){
+   const groups=new Set(practiceAreas().map(f=>f.reviewGroup).filter(Boolean)),chosen=reviewChosen();
+   const pendingGroup=[...reviewTable.querySelectorAll('input[aria-label^="Select group "]')].find(input=>shown(input)&&!input.checked);
+   target=chosen.length>=2&&!groupSelected.disabled?groupSelected:groups.size>=2?pendingGroup||reviewTable:classFilter;
+   allowed=[reviewTable,reviewCanvas,classFilter,groupName,groupSelected,reviewUndo,reviewRedo,
+    buttonIn(reviewTools,/Clear selection/),buttonIn(reviewTools,/Ungroup selected/),buttonIn(reviewTools,/Show all groups/)];
+  }
+  else if(lesson===5){const reportAction=buttonIn(guidedActions,/Generate PDF report/);target=status[5]?null:reportAction;allowed=[reportAction]}
+  if(!dialog&&status[lesson]&&lesson<5){target=next;allowed.push(next)}
   coachAllowed=[...allowed,previous,hint,...[...academy.querySelectorAll('button')].filter(b=>b.textContent==='Reset training')].filter(Boolean);
   const scope=dialog||document.body;
   for(const n of document.querySelectorAll('button,input,select,textarea,a,summary')){
@@ -2232,13 +2278,13 @@ if(academyMode){
    if(blocked)n.setAttribute('aria-disabled','true');else if(n.classList.contains('academy-was-blocked'))n.removeAttribute('aria-disabled');
    n.classList.toggle('academy-was-blocked',blocked);
   }
+  for(const n of document.querySelectorAll('.academy-dialog-ring'))if(n!==target||!dialog||!shown(target))n.classList.remove('academy-dialog-ring');
   if(!shown(target)){coachRing.hidden=true;coachTarget=null;return}
   const rect=target.getBoundingClientRect();coachRing.hidden=false;
   const pad=target===canvas?3:12;
   Object.assign(coachRing.style,{left:(rect.left-pad)+'px',top:(rect.top-pad)+'px',width:(rect.width+2*pad)+'px',height:(rect.height+2*pad)+'px'});
   // A dialog is in the browser top layer; use its own ring instead.
   if(dialog){coachRing.hidden=true;target.classList.add('academy-dialog-ring')}
-  for(const n of document.querySelectorAll('.academy-dialog-ring'))if(n!==target||!dialog)n.classList.remove('academy-dialog-ring');
   if(target!==coachTarget){coachTarget=target;coachRing.classList.remove('coach-draw');void coachRing.offsetWidth;coachRing.classList.add('coach-draw')}
  }
  function guard(e){
@@ -2247,13 +2293,18 @@ if(academyMode){
   const n=e.target.closest?.('button,input,select,textarea,a,summary,canvas');
   if(!n)return;
   if(n===demoLaunch&&modal.open)return;
+  if(n===$('report')&&lesson===5&&guidedStep===4&&!e.isTrusted)return;
   if(coachAllowed.some(a=>a===n||a.contains(n)))return;
   if(e.type==='keydown'&&!['Enter',' '].includes(e.key))return;
   e.preventDefault();e.stopImmediatePropagation();
  }
  for(const type of ['click','pointerdown','pointerup','keydown','change'])document.addEventListener(type,guard,true);
- setInterval(coach,180);
- academyLoop=()=>{updateLesson();coach()};
+ function queueCoach(){
+  if(!coachFrame)coachFrame=requestAnimationFrame(()=>{coachFrame=0;coach()});
+ }
+ for(const type of ['input','change','click','scroll','resize','close'])window.addEventListener(type,queueCoach,true);
+ setInterval(queueCoach,180);
+ academyLoop=()=>{updateLesson();queueCoach()};
  for(const id of ['tiff','project','csv','tfw'])$(id).disabled=true;
  folder.disabled=true;modeSwitch.hidden=true;
  guidedStyle.textContent+=`
@@ -2271,7 +2322,7 @@ if(academyMode){
 .academy input[type=file],.academy label:has(input[type=file]),.academy button[data-action=save]{display:none!important}
 `;
  const beforeAcademyRefresh=refreshGuided;
- refreshGuided=function(){beforeAcademyRefresh();updateLesson()};
+ refreshGuided=function(){beforeAcademyRefresh();academyLoop()};
 }else{
  const academyLink=el('a','Training Academy',document.querySelector('header'));
  academyLink.href='?mode=academy';academyLink.target='_blank';academyLink.rel='noopener';
@@ -2279,7 +2330,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.2 Beta — Guided Training';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.3 Beta — Engineering Validated';
 setSurveyDetails();
 savedState = projectState();
 schedule();
@@ -2302,7 +2353,7 @@ function chooseSession(project){return new Promise(resolve=>{
  entryCard(d,'＋','Start a new survey','Begin with survey verification and a clean workspace.','#4ade80',done);
  const error=el('p','',d);error.setAttribute('role','alert');d.addEventListener('cancel',e=>e.preventDefault());d.showModal();
 })}
-const maskControl=el('label','Outside boundary shading ',orientation);const shadeInput=el('input','',maskControl);shadeInput.type='range';shadeInput.min=0;shadeInput.max=80;shadeInput.value=boundaryShade;shadeInput.setAttribute('aria-label','Outside boundary shading percentage');shadeInput.oninput=()=>{boundaryShade=Number(shadeInput.value);draw();if(!review.hidden)drawReview()};
+const maskControl=el('label','Outside boundary shading ',orientation);const shadeInput=el('input','',maskControl);shadeInput.id='boundary-shade';shadeInput.type='range';shadeInput.min=0;shadeInput.max=80;shadeInput.value=boundaryShade;shadeInput.setAttribute('aria-label','Outside boundary shading percentage');shadeInput.oninput=()=>{boundaryShade=Number(shadeInput.value);draw();if(!review.hidden)drawReview()};
 if(!academyMode){
  const welcome=el('dialog','',document.body);welcome.className='talos-entry';
  const brand=el('div','TALOS',welcome);brand.className='entry-brand';el('span','LAND SURVEY',brand);el('small','SECURIT GROUP · AERIAL INTELLIGENCE',brand);

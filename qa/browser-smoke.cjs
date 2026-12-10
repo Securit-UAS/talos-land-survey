@@ -46,7 +46,7 @@ async function run() {
       await button(name,page.locator('#classification-menu')).click();
     }
     await page.goto(url);
-    await button('Close / manual import').click();
+    await page.keyboard.press('Escape');
     await page.getByText('Advanced / survey QA',{exact:true}).click();
     await page.locator('#tiff').setInputFiles(path.join(work,'synthetic.tif'));
     await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('50.00 cm'));
@@ -313,8 +313,8 @@ async function run() {
     demo.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text());});
     await demo.setViewportSize({width:1280,height:800});
     await demo.goto(url);
-    await button('Load Demo Data',demo).click();
-    await demo.locator('dialog').waitFor({state:'hidden',timeout:25000});
+    await demo.getByRole('button',{name:/Demo Mode/}).click();
+    await demo.locator('dialog[open]').waitFor({state:'hidden',timeout:25000});
     assert.match(await demo.locator('#ready').innerText(),/TRAINING DATA/);
     assert.match(await demo.locator('#packageSummary').textContent(),/capture: Nov 06, 2026|capture: \w+ \d+, \d{4}/);
     const demoBounds=await demo.locator('#map').boundingBox();
@@ -343,8 +343,8 @@ async function run() {
         headers:{'Access-Control-Allow-Origin':'*'}});
     });
     await demo.reload();
-    await button('Load Demo Data',demo).click();
-    await demo.locator('dialog').waitFor({state:'hidden',timeout:25000});
+    await demo.getByRole('button',{name:/Demo Mode/}).click();
+    await demo.locator('dialog[open]').waitFor({state:'hidden',timeout:25000});
     assert.match(await demo.locator('#packageSummary').textContent(),/tfw: Not supplied/);
     assert.match(await demo.locator('#packageSummary').textContent(),/control: No control supplied/);
     assert.deepEqual(errors,[]);

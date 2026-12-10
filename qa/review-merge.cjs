@@ -12,8 +12,10 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const btn=name=>page.getByRole('button',{name,exact:true});
   await page.goto(process.env.TALOS_URL||'http://127.0.0.1:8768/');
+  await page.getByRole('button',{name:/Load a project/}).click();
   await page.locator('input[webkitdirectory]').setInputFiles(dir);
-  await page.locator('dialog').waitFor({state:'hidden'});
+  await page.getByRole('button',{name:/Start a new survey/}).click();
+  await page.locator('dialog[open]').waitFor({state:'hidden'});
   const dl=async()=>{const event=page.waitForEvent('download');await btn('Save project').first().click();return JSON.parse(await fs.readFile(await (await event).path(),'utf8'))};
   const saved=await dl();
   const original=Array.from({length:7},(_,i)=>{

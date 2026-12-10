@@ -11,7 +11,8 @@ async function run() {
     page.on('pageerror',error=>errors.push(error.message));
     const button = name=>page.getByRole('button',{name,exact:true});
     await page.goto(process.env.TALOS_URL || 'http://127.0.0.1:8768/');
-    await button('Load Demo Data').click();
+    await page.getByRole('button',{name:/Demo Mode/}).click();
+    await button('Open Survey Verification').click();
     await page.getByRole('heading',{name:'No survey markers were imported'}).waitFor({timeout:8000}).catch(async error=>{
       console.error(await page.locator('dialog[open]').allTextContents(),errors);
       throw error;
@@ -71,17 +72,21 @@ async function run() {
       }));
       await hosted.goto(process.env.TALOS_URL || 'http://127.0.0.1:8768/');
       const load=hosted.getByRole('button',{name:'Load Demo Data'});
-      await load.click();
+      await hosted.getByRole('button',{name:/Demo Mode/}).click();
       await hosted.getByText(/Multiple GeoTIFF files/).waitFor();
       ambiguous=false;
       await load.click();
+      await hosted.getByRole('button',{name:'Open Survey Verification',exact:true}).click();
       await hosted.getByRole('heading',{name:/Marker 1 of 3 · P1 ·/}).waitFor();
       await hosted.locator('#verification-wizard summary').filter({hasText:'Survey import summary'}).click();
       await hosted.getByText('Replacement imagery.TIFF',{exact:true}).last().waitFor();
       await hosted.getByText(/3 imported ·/).last().waitFor();
       await hosted.getByText(/Imported · Survey team must confirm/).last().waitFor();
       await hosted.getByRole('dialog').getByText('TRAINING DATA — NOT FOR COMMERCIAL USE',{exact:true}).waitFor();
+      await survey.getByRole('button',{name:/Load a project/}).click();
       await survey.locator('input[webkitdirectory]').setInputFiles(fixture);
+      await survey.getByRole('button',{name:/Start a new survey/}).click();
+      await click('Open Survey Verification');
       await survey.getByRole('heading',{name:/Marker 1 of 3 · P1 ·/}).waitFor();
       await survey.getByText(/609.6 × 609.6 mm/).waitFor();
       await survey.getByRole('dialog').getByLabel('Operator',{exact:true}).fill('Marker QA');

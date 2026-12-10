@@ -17,7 +17,8 @@ async function run(){
   const entries=(await fs.readdir(demo)).map(name=>({name,type:'file'}));
   await page.route(u=>u.pathname.endsWith('/contents/demo'),r=>r.fulfill({json:entries,headers:{'Access-Control-Allow-Origin':'*'}}));
   await page.goto(url);
-  await button('Load Demo Data').click();
+  await page.getByRole('button',{name:/Demo Mode/}).click();
+  await button('Open Survey Verification').click();
   await page.locator('#verification-wizard').waitFor();
   await page.getByRole('heading',{name:/Marker 1 of 8/}).waitFor();
   await page.locator('#verification-wizard').getByRole('button',{name:'Skip Validation — Training Only'}).click();
@@ -45,7 +46,7 @@ async function run(){
   assert.equal(fitted.inside,true);
   assert.ok(Math.abs(fitted.angle-Math.PI/6)<.03);
   assert.ok(Math.abs(fitted.area-648)<12);
-  await button('Precision Loupe').click();
+  assert.equal(await page.locator('#precision-controls button').getAttribute('aria-pressed'),'true');
   await page.getByLabel('Loupe corner',{exact:true}).selectOption('top-left');
   await page.getByLabel('Loupe magnification',{exact:true}).selectOption('4');
   const loupe=page.locator('#precision-loupe');
@@ -146,7 +147,10 @@ async function run(){
   await report.getByText('Validation skipped — Training dataset only',{exact:false}).last().waitFor();
   const local=await context.newPage();
   await local.goto(url);
+  await local.getByRole('button',{name:/Load a project/}).click({noWaitAfter:true});
   await local.locator('input[webkitdirectory]').setInputFiles(demo);
+  await local.getByRole('button',{name:/Start a new survey/}).click();
+  await local.getByRole('button',{name:'Open Survey Verification',exact:true}).click();
   await local.locator('#verification-wizard').waitFor();
   assert.equal(await local.getByRole('button',{name:'Skip Validation — Training Only'}).count(),0);
   await local.getByRole('button',{name:'Close wizard'}).click();
