@@ -1,0 +1,1 @@
+/* Showcase controller is installed inside the workspace closure by the integration hook. */
