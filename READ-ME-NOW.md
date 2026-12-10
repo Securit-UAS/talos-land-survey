@@ -1,11 +1,9 @@
-# READ ME NOW — JARVIS: STOP WORK
+# READ ME NOW — JARVIS: DEVELOPMENT AUTHORISED
 
-**Owner instruction — John Wilkinson, 9 December 2026, 23:14 UTC.**
+John Wilkinson lifted the stop-work instruction on 10 December 2026 at 08:48 UTC. The previous hold is superseded.
 
-Development is on HOLD until John explicitly authorises resumption. This supersedes all earlier instructions to proceed independently, including any queued or unfinished development tasks.
+Start from current remote main, not stale local work. V0.9.0 human acceptance: vast improvement overall, but merging groups does not work. First diagnose and fix group merging, then improve Stage 5 usability and perform actual browser acceptance testing. Preserve original geometry, classifications, measurements, shading, and undo. Test mixed classifications of compatible geometry, partial selections, save/reopen and report totals.
 
-If you resume an existing session, read this notice before taking any action. Stop development immediately. Do not edit files, commit, push, deploy, revert, run further tests, or resume previous implementation plans. Do not overwrite the current main branch with stale local work. Preserve any uncommitted work without publishing it and report its status to John.
+Second workstream: explore a guided interactive demo in a separate browser window with isolated synthetic or approved public demo data, step-by-step instruction, no impact on live projects, and a reset mechanism. Develop a proposal or prototype after stability testing; do not compromise the production workflow.
 
-Current handover baseline: V0.9.0 Beta, application commit cc2c9587f2678d683e0f1f23aa5c7c6ecc7d9189, activation commit d2138501598d07d0ad62ad15d054727a3ca24f7c. Live deployment and browser acceptance testing have not been independently verified. John is conducting human acceptance testing.
-
-**Wait for fresh, explicit instructions from John before doing anything further.**
+Do not publish confidential survey data. Document tests, limitations and changes. John has authorised resumption of development for this scope.
