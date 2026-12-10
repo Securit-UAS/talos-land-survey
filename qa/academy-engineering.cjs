@@ -51,13 +51,15 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
   await click('Confirm decision & continue');await task(/Lesson 2 of 6.*Complete/);
   await next();
   const map=a.locator('#map');
-  async function drawArea(coords){
+  async function drawPoints(coords){
    await map.scrollIntoViewIfNeeded();
    for(const point of coords){
     const [x,y]=await a.evaluate(point=>screen(point),point);
     await map.click({position:{x,y}});
    }
-   await click('Finish drawing');
+  }
+  async function drawArea(coords){
+   await drawPoints([...coords,coords[0]]);
   }
   const box=await a.evaluate(()=>{
    const [x,y]=world(canvas.width*.51,canvas.height*.47);
@@ -71,6 +73,7 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
    await a.getByPlaceholder('Search classifications…').fill(name);
    await a.locator('#classification-menu').getByRole('button',{name,exact:true}).click();
   }
+  await task(/Select Building footprint and trace the main building/);
   await classify('Building footprint');
   await a.setViewportSize({width:1280,height:900});
   const ring=a.locator('#academy-coach-ring');
@@ -81,12 +84,31 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
    const m=document.querySelector('#map').getBoundingClientRect();
    return Math.abs(r.left-m.left+3)<1&&Math.abs(r.top-m.top+3)<1&&Math.abs(r.width-m.width-6)<1;
   });
-  await drawArea(rectangle(4,5,9,9));
+  const mainBuilding=rectangle(4,5,9,9);
+  await drawPoints(mainBuilding.slice(0,3));
+  await task(/Select Building footprint and trace the main building/);
+  await click('Cancel drawing');
+  assert.equal(await a.evaluate(()=>draft.length),0);
+  await drawArea(mainBuilding);
+  await task(/Main building complete.*air conditioning units near the fire exit/);
+  await click('Undo');
+  await task(/Select Building footprint and trace the main building/);
+  await click('Redo');
+  await task(/Main building complete.*air conditioning units near the fire exit/);
   await drawArea(rectangle(25,5,9,9));
+  await task(/Both practice footprints are complete.*first complete block/);
+  await click('Select / edit');
+  await drawPoints([[box.x+28,box.y+8]]);
+  a.once('dialog',dialog=>dialog.accept());
+  await click('Delete feature');
+  await task(/Main building complete.*air conditioning units near the fire exit/);
+  await click('Undo');
+  await task(/Both practice footprints are complete.*first complete block/);
   await classify('Car parking');
   await drawArea(rectangle(4,24,10,8));
+  await task(/First parking block complete.*second, separate parking block.*Grass strips and pedestrian paths/);
   await drawArea(rectangle(25,24,10,8));
-  await task(/Lesson 4 of 6.*Complete/);await next();
+  await task(/Lesson 5 of 6.*In progress/);
   const review=a.locator('#measurement-review');
   await review.getByLabel('Select classification',{exact:true}).selectOption('Building footprint');
   await click('Group selected');

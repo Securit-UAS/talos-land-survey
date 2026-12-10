@@ -2168,7 +2168,7 @@ if(academyMode){
  const position=el('span','',academy);
  const progress=el('progress','',academy);progress.max=6;progress.setAttribute('aria-label','Lessons completed');
  const lessonTitle=el('h1','',academy);const explanation=el('p','',academy);explanation.className='academy-explanation';
- const guidance=el('p','',academy);guidance.className='academy-task';
+ const guidance=el('p','',academy);guidance.className='academy-task';guidance.setAttribute('aria-live','polite');
  const hint=el('details','',academy);el('summary','Show hint',hint);const hintText=el('p','',hint);
  const lessonSteps=[0,5,1,2,3,4];
  const tasks=[
@@ -2182,7 +2182,7 @@ if(academyMode){
  const explanations=['A land survey is a map of a property and the things on it. We use a photograph taken from above that has been matched to real-world coordinates, so we can measure land accurately.','Before trusting the measurements, we compare visible reference markers with known positions. This helps us spot problems with the photograph.','The operational boundary tells TALOS which land belongs in this survey. Everything outside it is outside our scope.','We draw shapes around things such as car parks, buildings and grass. TALOS calculates their size and records what they are used for.','Groups help us organise measurements into useful categories for a client. Grouping does not change the original shapes or their measurements.','A report brings the map and measurements together so another person can understand and check our work.'];
  let lesson=0;
  const practiceAreas=()=>features.filter(f=>f.type==='area'&&!boundaryKinds.has(f.kind));
- const buildingAreas=()=>practiceAreas().filter(f=>/^(Main building footprint|Building footprint)$/.test(f.kind));
+ const buildingAreas=()=>practiceAreas().filter(f=>f.kind==='Building footprint');
  const parkingAreas=()=>practiceAreas().filter(f=>f.kind==='Car parking');
  let lastPracticeRevision,practiceResult={building:0,parking:0};
  function practiceProgress(){
@@ -2203,8 +2203,20 @@ if(academyMode){
   };
   return practiceResult={building:count(buildingAreas()),parking:count(parkingAreas())};
  }
- const practiceKind=()=>practiceProgress().building<2?'Building footprint':'Car parking';
- const practiceText=()=>buildingAreas().length<2?'Select Building footprint and trace '+(buildingAreas().length?'a second separate building':'the outline of the main building')+'. Click your starting point to finish.':'Select Car parking and outline '+(parkingAreas().length?'another separate parking block':'a complete group of parking bays')+'. Do not draw individual bays. A path or grass strip separates parking blocks; draw each block separately.';
+ function measurementTask(){
+  const {building,parking}=practiceProgress();
+  const close=' Click your starting point to close the outline.';
+  const blocks=' Grass strips and pedestrian paths separate parking blocks. Outline the block as a whole.';
+  if(building===0)return {kind:'Building footprint',instruction:'Select Building footprint and trace the main building.'+close};
+  if(building===1)return {kind:'Building footprint',instruction:'Main building complete. Keep Building footprint selected and outline the air conditioning units near the fire exit.'+close+' For this exercise, the units serve as a second practice footprint. Use the agreed survey classification for equipment on commercial projects.'};
+  if(parking===0)return {kind:'Car parking',instruction:'Both practice footprints are complete. Select Car parking and outline the first complete block of parking bays.'+blocks+close};
+  if(parking===1)return {kind:'Car parking',instruction:'First parking block complete. Keep Car parking selected and outline a second, separate parking block.'+blocks+close};
+  return {instruction:'All four practice polygons are complete. Continue to Review and Group.'};
+ }
+ function updateGuidance(instruction){
+  const text='Your task: '+instruction;
+  if(guidance.textContent!==text)guidance.textContent=text;
+ }
  function completed(){
   return [!!meta,!!verification.decision,hasBoundary(),
    practiceProgress().building>=2&&practiceProgress().parking>=2,
@@ -2224,7 +2236,7 @@ if(academyMode){
   const status=completed(),[title,instruction,tip]=tasks[lesson];
   position.textContent=`Lesson ${lesson+1} of 6 · ${title} · ${status[lesson]?'Complete':'In progress'}`;
   progress.value=status.filter(Boolean).length;
-  lessonTitle.textContent=title;explanation.textContent=explanations[lesson];guidance.textContent='Your task: '+(lesson===3?practiceText():lesson===4?groupPracticeText():instruction);hintText.textContent=tip;
+  lessonTitle.textContent=title;explanation.textContent=explanations[lesson];updateGuidance(lesson===3?measurementTask().instruction:lesson===4?groupPracticeText():instruction);hintText.textContent=tip;
   previous.disabled=lesson===0;next.disabled=lesson===5||!status[lesson];
   stepButtons.forEach((button,i)=>button.classList.toggle('academy-target',i===lessonSteps[lesson]));
  }
@@ -2232,14 +2244,17 @@ if(academyMode){
  const coachRing=el('div','',document.body);coachRing.id='academy-coach-ring';coachRing.setAttribute('aria-hidden','true');
  const coachSvg=document.createElementNS('http://www.w3.org/2000/svg','svg');coachSvg.setAttribute('viewBox','0 0 100 100');coachSvg.setAttribute('preserveAspectRatio','none');
  const coachEllipse=document.createElementNS('http://www.w3.org/2000/svg','ellipse');for(const [k,v] of Object.entries({cx:50,cy:50,rx:47,ry:45,pathLength:100}))coachEllipse.setAttribute(k,v);coachSvg.append(coachEllipse);coachRing.append(coachSvg);
- let coachTarget=null,coachAllowed=[],coachFrame=0;
+ let coachTarget=null,coachAllowed=[],coachFrame=0,measurementWasComplete=false;
  const shown=n=>!!n&&n.getClientRects().length>0&&!n.closest('[hidden]')&&!n.disabled;
  const buttonIn=(root,re)=>[...root.querySelectorAll('button')].find(b=>shown(b)&&re.test(b.textContent.trim()));
  function groupPracticeText(){const groups=new Set(practiceAreas().map(f=>f.reviewGroup).filter(Boolean));return groups.size<2?'Select '+(groups.size?'Car parking':'Building footprint')+' in the classification selector. Check the highlighted shapes, then click Group selected.':'Select both group rows using their tick boxes, then click Merge selected groups.'}
  function coach(){
   const dialog=[...document.querySelectorAll('dialog[open]')].at(-1);
   const status=completed();let target=null,allowed=[];
-  if(lesson===3||lesson===4)guidance.textContent='Your task: '+(lesson===3?practiceText():groupPracticeText());
+  const justCompletedMeasurements=status[3]&&!measurementWasComplete;
+  measurementWasComplete=status[3];
+  if(!dialog&&lesson===3&&justCompletedMeasurements&&!draft.length){navigate(4);return}
+  if(lesson===3||lesson===4)updateGuidance(lesson===3?measurementTask().instruction:groupPracticeText());
   if(dialog){
    if(dialog===modal){target=demoLaunch;allowed=[demoLaunch,buttonIn(dialog,/Close \/ manual import/)]}
    else {
@@ -2258,8 +2273,11 @@ if(academyMode){
   else if(lesson===2){target=canvas;allowed=[canvas,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Move map|Draw area|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing/)]}
   else if(lesson===3){
    const areaTools=[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Redo|Move map|Draw area|Trace boundary|Fit map|Select \/ edit/.test(b.textContent));
-   target=draft.length||classSelect.value===practiceKind()||(practiceKind()==='Building footprint'&&classSelect.value==='Main building footprint')?canvas:pickerList.hidden?pickerTitle:buttonIn(pickerList,new RegExp('^'+practiceKind()+'$'))||search;
-   allowed=[canvas,picker,...areaTools,...[...guidedActions.querySelectorAll('button')].filter(b=>/Cancel drawing|Fill gaps|Edit Operational Boundary/.test(b.textContent)),$('geometry-editor'),properties];
+   const {kind}=measurementTask();
+   if(draft.length)target=canvas;
+   else if(kind&&classSelect.value!==kind)target=pickerList.hidden?pickerTitle:buttonIn(pickerList,new RegExp('^'+kind+'$'))||search;
+   else target=$('mode').value==='area'?canvas:buttonIn(tools,/^Draw area$/);
+   allowed=[canvas,picker,...areaTools,...[...guidedActions.querySelectorAll('button')].filter(b=>/Cancel drawing|Fill gaps|Edit Operational Boundary/.test(b.textContent)),$('cancel'),$('geometry-editor'),properties];
   }
   else if(lesson===4){
    const groups=new Set(practiceAreas().map(f=>f.reviewGroup).filter(Boolean)),chosen=reviewChosen();
@@ -2330,7 +2348,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.3 Beta — Engineering Validated';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.4 Beta';
 setSurveyDetails();
 savedState = projectState();
 schedule();
