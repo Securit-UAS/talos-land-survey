@@ -2454,7 +2454,7 @@ async function startSecurityPlanner(){
  const cameraKinds=new Set(['CCTV Tower','Fixed Camera','PTZ','Motion Detect','RSI']);
  const selectAsset=i=>{
   selected=i;const f=items[i];kind.value=f.kind;colour.value=f.colour;label.value=f.label;note.value=f.note;
-  bearing.value=f.bearing;range.value=f.range;fov.value=f.fov;fovSlider.value=f.fov;patrolSpeed.value=f.speed??3;dwell.value=f.dwell??30;mode='select';refresh();patrolLink.value=f.patrolId||'';
+  bearing.value=f.bearing;range.value=f.range;fov.value=f.fov;fovSlider.value=f.fov;patrolSpeed.value=f.speed??3;dwell.value=f.dwell??30;refresh();patrolLink.value=f.patrolId||'';
  };
  const at=p=>{const q=localImage?rotatePair(p[0],p[1],angle):orientedPixel(...pixel(p),angle);return [q[0]*projection.ratio+projection.x,q[1]*projection.ratio+projection.y]};
  const from=(sx,sy)=>{const a=(sx-projection.x)/projection.ratio,b=(sy-projection.y)/projection.ratio;const x=a*Math.cos(angle)+b*Math.sin(angle),y=-a*Math.sin(angle)+b*Math.cos(angle);return localImage?[x,y]:[meta.x+x*meta.dx,meta.y-y*meta.dx]};
@@ -2537,17 +2537,17 @@ async function startSecurityPlanner(){
  const values=()=>({kind:kind.value,colour:colour.value,label:label.value.trim(),speed:Math.max(.1,Number(patrolSpeed.value)||3),dwell:Math.max(0,Number(dwell.value)||0),patrolId:patrolLink.value,note:note.value,bearing:Number(bearing.value)||0,range:(hasScale()?Math.max(0,Number(range.value)||0):0),fov:Math.max(1,Math.min(360,Number(fov.value)||90))});
  function add(points){
   snap();
-  const asset=values();
+  const asset=values();if(selected>=0){asset.label='';asset.note='';}
   items.push({...asset,id:assetId(),label:asset.label||nextLabel(asset.kind),points});
   draft=[];
   selectAsset(items.length-1);
-  status.textContent=items[selected].label+' selected. Edit its properties or choose Place / draw to add another.';
+  status.textContent=items[selected].label+' selected. Click empty space to place another; drag to move or pan.';
  }
  const placeTool=btn(top,'Place / draw',()=>{mode='place';selected=-1;draft=[];label.value='';note.value='';status.textContent='Choose a tool, then click the map to place it.';refresh()});
  const selectTool=btn(top,'Select / pan',()=>{mode='select';draft=[];refresh()});const finishRoute=btn(top,'End / finish route',()=>{if(step!==3||!routes.has(kind.value))return;if(kind.value==='Security zone'?validRing(draft):lineValid(draft))add(draft);else status.textContent='Add distinct vertices without crossing the zone outline.'});
- btn(top,'Undo',()=>{if(history.length){future.push(current());restorePlan(JSON.parse(history.pop()))}});btn(top,'Redo',()=>{if(future.length){history.push(current());restorePlan(JSON.parse(future.pop()))}});
+ const undoTool=btn(top,'Undo',()=>{if(draft.length){draft.pop();refresh();return}if(history.length){future.push(current());restorePlan(JSON.parse(history.pop()))}});const redoTool=btn(top,'Redo',()=>{if(future.length){history.push(current());restorePlan(JSON.parse(future.pop()))}});
  btn(top,'Rotate',()=>{angle+=Math.PI/12;paint()});btn(top,'Fit map',()=>{zoom=1;panX=panY=0;paint()});
- const updateAsset=btn(side,'Update selected',()=>{if(selected>=0){snap();const v=values();items[selected]={...items[selected],...v,label:v.label||items[selected].label,kind:items[selected].kind};refresh()}});const deleteAsset=btn(side,'Delete selected',()=>{if(selected>=0){snap();items.splice(selected,1);selected=-1;refresh()}});
+ const updateAsset=btn(side,'Update selected',()=>{if(selected>=0){snap();const v=values();items[selected]={...items[selected],...v,label:v.label||items[selected].label,kind:items[selected].kind};refresh()}});const deleteAsset=btn(side,'Delete selected',()=>{if(selected>=0){snap();items.splice(selected,1);selected=-1;label.value='';note.value='';refresh()}});
  btn(top,'Save JSON',()=>{if(!ready())return;if(draft.length||siteBoundary.length&&!validRing(siteBoundary))return status.textContent='Finish or clear the current drawing before saving.';download('TALOS-security-demo.json',new Blob([JSON.stringify({schema:'talos-security-1',name:name.value,fingerprint:sourceId||fingerprint,calibration,metresPerPixel,geoFit,controlsGeo,siteBoundary,items,hidden:[...hidden],training,counters,view:{angle,zoom,panX,panY}},null,2)],{type:'application/json'}))});
  let cameraEdit=null;
  function applyCamera(){
@@ -2737,7 +2737,7 @@ async function startSecurityPlanner(){
   if(!projection||e.button!==0)return;
   const x=e.offsetX,y=e.offsetY;
   const vertex=step===2?siteBoundary.findIndex(p=>Math.hypot(at(p)[0]-x,at(p)[1]-y)<12):-1;
-  const f=items[selected],editing=step===3&&mode==='select'&&f&&!hidden.has(f.kind);
+  const f=items[selected],editing=step===3&&f&&!hidden.has(f.kind);
   const rotating=editing&&cameraKinds.has(f.kind)&&Math.hypot(handle(f)[0]-x,handle(f)[1]-y)<14;
   const moving=editing&&f.points.length===1&&Math.hypot(at(f.points[0])[0]-x,at(f.points[0])[1]-y)<12;
   drag={x,y,px:panX,py:panY,moved:false,vertex,rotating,moving,saved:false};
@@ -2857,7 +2857,7 @@ async function startSecurityPlanner(){
    return {id};
   });
  };
- go(0);new ResizeObserver(paint).observe(map);
+ document.addEventListener('keydown',e=>{if(e.target?.closest?.('input,textarea,select,[contenteditable=true]')||e.isComposing)return;const k=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();(e.shiftKey?redoTool:undoTool).click();return}if((e.ctrlKey||e.metaKey)&&k==='y'){e.preventDefault();redoTool.click();return}if(e.ctrlKey||e.metaKey||e.altKey)return;if(k==='backspace'||k==='delete'){e.preventDefault();if(draft.length){draft.pop();refresh()}else if(step===2&&siteBoundary.length){snap();siteBoundary.pop();refresh()}else if(step===3||step===4){if(selected>=0)deleteAsset.click();else if(items.length){snap();items.pop();refresh()}}}else if(k==='escape'){e.preventDefault();draft=[];selected=-1;label.value='';note.value='';refresh()}else if(k==='enter'&&step===3&&draft.length){e.preventDefault();finishRoute.click()}});go(0);new ResizeObserver(paint).observe(map);
 }
 if(!academyMode&&new URLSearchParams(location.search).get('mode')==='security'){startSecurityPlanner()}else if(!academyMode&&new URLSearchParams(location.search).get('mode')==='showcase'){window.startTalosShowcase()}else if(!academyMode){
  const welcome=el('dialog','',document.body);welcome.className='talos-entry';
