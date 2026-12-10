@@ -2346,7 +2346,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.11.1 Beta';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.11.2 Beta';
 setSurveyDetails();
 savedState = projectState();
 schedule();
@@ -2402,8 +2402,17 @@ window.startTalosShowcase=async function(){
  scene('Reconcile remaining land','Identify gaps and review their classification. Replaying saved gap geometry.');stats();paint();await wait(3500);for(const f of gaps){features.push(clone(f))}stats();paint();progress.value=.8;await wait(3000);
  scene('Group related measurements','Organise matching features while retaining their original classifications.');for(const kind of [...new Set(manual.map(f=>f.kind))]){const list=features.filter(f=>f.kind===kind);if(list.length>1){for(const f of list){f.reviewGroup='showcase-'+kind;f.reviewGroupName=kind}stats();await wait(500)}}
  scene('Completed survey · client report','The finished TALOS report brings together the annotated map, reconciliation and measurement schedules.');cursor=null;paint();stats();progress.value=1;await wait(2500);
- const reportFrame=el('iframe','',root);reportFrame.title='Demonstration survey report';reportFrame.style.cssText='flex:1;min-height:0;width:100%;border:0;border-radius:10px;background:white';body.style.display='none';root.insertBefore(reportFrame,footer);
- try{const d=reportFrame.contentDocument;d.open();d.write('<!doctype html><html><head></head><body></body></html>');d.close();await buildSurveyReport(d);await Promise.all([...d.images].map(img=>img.decode().catch(()=>{})));await wait(3500);
+ const reportFrame=el('iframe','',root);reportFrame.title='Demonstration survey report';reportFrame.style.cssText='flex:1;min-height:0;width:100%;border:0;border-radius:10px;background:white';root.insertBefore(reportFrame,footer);
+ try{
+ await new Promise((resolve,reject)=>{reportFrame.onload=resolve;reportFrame.onerror=()=>reject(Error('Report frame failed to load'));reportFrame.srcdoc='<!doctype html><html><head></head><body></body></html>'});
+ const d=reportFrame.contentDocument;
+ mapAngle=angle;
+ try{await buildSurveyReport(d)}catch(error){console.error('Showcase report renderer:',error);el('p','Full report renderer unavailable: '+error.message,d.body)}
+ if(!d.querySelector('figure img')){const figure=el('figure','',d.body);const img=el('img','',figure);img.src=map.toDataURL();img.style.width='100%';el('figcaption','Demonstration survey map',figure)}
+ if(!d.querySelector('table')){el('h2','Measurement schedule',d.body);const rows=addTable(d.body,['Classification','Feature','Measurement']);for(const f of features)addRow(rows,[f.kind,f.name||f.kind,measured(f)]);classTotals(d.body)}
+ if(!d.querySelector('h1')){const h=el('h1','TALOS Land Survey · Demonstration report',null);d.body.prepend(h)}
+ await Promise.all([...d.images].map(img=>img.decode().catch(()=>{})));
+ body.style.display='none';await wait(3500);
  let position=0;while(position<Math.max(0,d.documentElement.scrollHeight-reportFrame.clientHeight)){await wait(100);position+=5;reportFrame.contentWindow.scrollTo(0,position)}await wait(15000*speed);
  }finally{reportFrame.remove();body.style.display='flex'}
  }catch(e){if(e!=='restart')throw e}}
