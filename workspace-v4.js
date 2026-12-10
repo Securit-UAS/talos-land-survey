@@ -2349,7 +2349,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.12.5 Beta';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.12.6 Beta';
 setSurveyDetails();
 savedState = projectState();
 schedule();
@@ -2436,12 +2436,12 @@ async function startSecurityPlanner(){
  const field=(label,tag='input')=>{el('p',label,side).style.margin='12px 0 4px';const n=el(tag,'',side);n.setAttribute('aria-label',label);n.style.width='100%';return n};
  const name=field('Plan name');name.value='Fictional security demonstration';
  const kind=field('Security tool','select');for(const k of Object.keys(palette))kind.add(new Option(k,k));
- const colour=field('Colour');colour.type='color';colour.value=palette[kind.value];kind.onchange=()=>{colour.value=palette[kind.value];selected=-1;draft=[];mode='place';label.value='';note.value='';fov.value=kind.value==='PTZ'?360:90;fovSlider.value=fov.value;paint()};
+ const colour=field('Colour');colour.type='color';colour.value=palette[kind.value];kind.onchange=()=>{colour.value=palette[kind.value];selected=-1;draft=[];mode='place';label.value='';note.value='';fov.value=kind.value==='PTZ'?360:90;fovSlider.value=fov.value;refresh()};
  const label=field('Reference / label'),note=field('Planning observation','textarea');note.rows=3;
  const bearing=field('Indicative direction (degrees from grid north)');bearing.type='number';bearing.value=0;
  const range=field('Indicative range (m)');range.type='number';range.min=0;range.value=25;
  const fov=field('Indicative field of view (degrees)');fov.type='number';fov.min=1;fov.max=360;fov.value=90;const fovSlider=field('Field of view slider');fovSlider.type='range';fovSlider.min=1;fovSlider.max=360;fovSlider.value=90;const patrolSpeed=field('Patrol speed (km/h)');patrolSpeed.type='number';patrolSpeed.min=.1;patrolSpeed.step=.5;patrolSpeed.value=3;const dwell=field('Checkpoint inspection (seconds)');dwell.type='number';dwell.min=0;dwell.value=30;const patrolLink=field('Checkpoint patrol','select');
- el('p','Coverage is illustrative, not a verified visibility or detection assessment.',side);
+ const coverageNote=el('p','Coverage is indicative. It does not model obstructions or detection performance.',side);
  const list=el('div','',side);const hidden=new Set();
  const current=()=>JSON.stringify({items,siteBoundary,hidden:[...hidden]});
  const restorePlan=state=>{({items,siteBoundary}=state);hidden.clear();for(const kind of state.hidden)hidden.add(kind);selected=-1;draft=[];refresh()};
@@ -2458,7 +2458,41 @@ async function startSecurityPlanner(){
  };
  const at=p=>{const q=localImage?rotatePair(p[0],p[1],angle):orientedPixel(...pixel(p),angle);return [q[0]*projection.ratio+projection.x,q[1]*projection.ratio+projection.y]};
  const from=(sx,sy)=>{const a=(sx-projection.x)/projection.ratio,b=(sy-projection.y)/projection.ratio;const x=a*Math.cos(angle)+b*Math.sin(angle),y=-a*Math.sin(angle)+b*Math.cos(angle);return localImage?[x,y]:[meta.x+x*meta.dx,meta.y-y*meta.dx]};
- const assetId=()=>crypto.randomUUID();const counters={};const nextLabel=k=>{const max=Math.max(counters[k]||0,...items.filter(f=>f.kind===k).map(f=>Number(f.label.match(/(\d+)$/)?.[1])||0));counters[k]=max+1;return k+' '+String(max+1).padStart(2,'0')};const routeDistance=(p,r)=>Math.min(...r.points.slice(1).map((b,i)=>{const a=r.points[i],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}));const assignedRoute=x=>{if(x.patrolId==='none')return null;const routes=items.filter(f=>f.kind==='Patrol route');if(x.patrolId)return routes.find(f=>f.id===x.patrolId);if(!hasScale())return null;const ranked=routes.map(f=>({f,d:routeDistance(x.points[0],f)*(localImage?metresPerPixel:1)})).sort((a,b)=>a.d-b.d);return ranked[0]?.d<=2?ranked[0].f:null};const patrolText=f=>{if(!hasScale())return 'Uncalibrated';const m=length(f.points)*(localImage?metresPerPixel:1),n=items.filter(x=>x.kind==='Checkpoint'&&assignedRoute(x)?.id===f.id).length;return m.toFixed(1)+' m · '+(m/1000/Math.max(.1,f.speed||3)*60+n*(f.dwell??30)/60).toFixed(1)+' min · '+n+' checkpoints'};const handle=f=>{const [x,y]=at(f.points[0]),a=f.bearing*Math.PI/180+angle;return [x+42*Math.sin(a),y-42*Math.cos(a)]};const length=p=>p.slice(1).reduce((n,v,i)=>n+Math.hypot(v[0]-p[i][0],v[1]-p[i][1]),0);
+ const assetId=()=>crypto.randomUUID();const counters={};const nextLabel=k=>{const max=Math.max(counters[k]||0,...items.filter(f=>f.kind===k).map(f=>Number(f.label.match(/(\d+)$/)?.[1])||0));counters[k]=max+1;return k+' '+String(max+1).padStart(2,'0')};function routePosition(point,route){
+  let distanceAlong=0,best={offset:Infinity,along:0};
+  for(let i=1;i<route.points.length;i++){
+   const a=route.points[i-1],b=route.points[i],dx=b[0]-a[0],dy=b[1]-a[1];
+   const squared=dx*dx+dy*dy;
+   if(!squared)continue;
+   const segment=Math.sqrt(squared),t=Math.max(0,Math.min(1,((point[0]-a[0])*dx+(point[1]-a[1])*dy)/squared));
+   const offset=Math.hypot(point[0]-a[0]-t*dx,point[1]-a[1]-t*dy);
+   if(offset<best.offset)best={offset,along:distanceAlong+t*segment};
+   distanceAlong+=segment;
+  }
+  return best;
+ }
+ const metric=()=>localImage?metresPerPixel:1;
+ function assignedRoute(checkpoint){
+  const patrols=items.filter(f=>f.kind==='Patrol route');
+  if(checkpoint.patrolId)return patrols.find(f=>f.id===checkpoint.patrolId);
+  if(!hasScale())return null;
+  const ranked=patrols.map(route=>({route,offset:routePosition(checkpoint.points[0],route).offset*metric()})).sort((a,b)=>a.offset-b.offset);
+  if(!ranked.length||ranked[0].offset>2)return null;
+  // Coincident or nearly coincident patrols require an explicit assignment.
+  return ranked[1]?.offset<=2&&ranked[1].offset-ranked[0].offset<=.25?null:ranked[0].route;
+ }
+ function orderedChecks(route){
+  return items.filter(f=>f.kind==='Checkpoint'&&assignedRoute(f)?.id===route.id)
+   .map(checkpoint=>({checkpoint,...routePosition(checkpoint.points[0],route)}))
+   .sort((a,b)=>a.along-b.along||a.checkpoint.label.localeCompare(b.checkpoint.label,undefined,{numeric:true}));
+ }
+ function patrolText(route){
+  const n=orderedChecks(route).length;
+  if(!hasScale())return 'Uncalibrated · '+n+' checkpoints';
+  const m=length(route.points)*metric(),speed=Number.isFinite(route.speed)&&route.speed>0?route.speed:3,inspection=Number.isFinite(route.dwell)&&route.dwell>=0?route.dwell:30;
+  return m.toFixed(1)+' m · '+(m/1000/speed*60+n*inspection/60).toFixed(1)+' min · '+n+' checkpoints';
+ }
+ const handle=f=>{const [x,y]=at(f.points[0]),a=f.bearing*Math.PI/180+angle;return [x+42*Math.sin(a),y-42*Math.cos(a)]};const length=p=>p.slice(1).reduce((n,v,i)=>n+Math.hypot(v[0]-p[i][0],v[1]-p[i][1]),0);
  function imageFrame(){
   const {width:w,height:h}=localImage,cos=Math.abs(Math.cos(angle)),sin=Math.abs(Math.sin(angle));
   const ratio=.98*Math.min(map.width/(w*cos+h*sin),map.height/(w*sin+h*cos));
@@ -2466,16 +2500,74 @@ async function startSecurityPlanner(){
   return {ratio,x:map.width/2-x*ratio,y:map.height/2-y*ratio};
  }
  function paint(){if(!ready()||!map.clientWidth||!map.clientHeight)return;if(map.width!==map.clientWidth)map.width=map.clientWidth;if(map.height!==map.clientHeight)map.height=map.clientHeight;const base=localImage?imageFrame():mapFrame(map,[],{angle});projection={angle,ratio:base.ratio*zoom,x:(base.x-map.width/2)*zoom+map.width/2+panX,y:(base.y-map.height/2)*zoom+map.height/2+panY};const c=map.getContext('2d');c.clearRect(0,0,map.width,map.height);if(localImage){c.save();c.translate(projection.x,projection.y);c.scale(projection.ratio,projection.ratio);c.rotate(angle);c.drawImage(localImage,0,0);c.restore()}else renderMap(map,[],{projection,compass:true});if(siteBoundary.length){c.beginPath();siteBoundary.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));if(siteBoundary.length>2)c.closePath();c.strokeStyle='#4ade80';c.lineWidth=3;c.stroke();if(step===2)for(const p of siteBoundary){c.beginPath();c.arc(...at(p),5,0,Math.PI*2);c.fillStyle='#4ade80';c.fill()}}if(calPoints.length){c.beginPath();calPoints.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.strokeStyle='#ffe000';c.lineWidth=3;c.stroke()}for(const [i,f] of items.entries()){if(hidden.has(f.kind))continue;const [x,y]=at(f.points[0]);c.strokeStyle=f.colour;c.fillStyle=f.colour;c.lineWidth=i===selected?4:2;if(f.points.length>1){c.beginPath();f.points.forEach((p,j)=>j?c.lineTo(...at(p)):c.moveTo(...at(p)));if(f.kind==='Security zone'){c.closePath();c.globalAlpha=.22;c.fill();c.globalAlpha=1}c.stroke()}else{if(cameraKinds.has(f.kind)&&f.range>0&&hasScale()){const p=f.points[0];c.beginPath();c.moveTo(x,y);for(let j=0;j<=36;j++){const a=(f.bearing-f.fov/2+j*f.fov/36)*Math.PI/180;c.lineTo(...at([p[0]+Math.sin(a)*f.range/(localImage?metresPerPixel:1),p[1]+Math.cos(a)*f.range*(localImage?-1/metresPerPixel:1)]))}c.closePath();c.globalAlpha=.20;c.fill();c.globalAlpha=1;c.stroke()}c.beginPath();c.arc(x,y,8,0,Math.PI*2);c.fill();c.strokeStyle=i===selected?'#ffe000':'white';c.stroke()}if(i===selected&&cameraKinds.has(f.kind)){const h=handle(f);c.beginPath();c.moveTo(x,y);c.lineTo(...h);c.strokeStyle='#ffe000';c.lineWidth=2;c.stroke();c.beginPath();c.arc(...h,7,0,Math.PI*2);c.fillStyle='#ffe000';c.fill()}c.font='bold 13px system-ui';c.strokeStyle='#091320';c.lineWidth=3;c.strokeText(f.label,x+12,y-10);c.fillStyle='white';c.fillText(f.label,x+12,y-10)}if(draft.length){c.beginPath();draft.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.strokeStyle='#ffe000';c.lineWidth=3;c.stroke()}if(training||!hasScale()){c.font='bold 14px system-ui';c.fillStyle='#091320';c.fillRect(12,map.height-36,315,26);c.fillStyle='#ffe066';c.fillText(training?'TRAINING DATA — FICTIONAL PLAN':'UNCALIBRATED — NO METRIC SCALE',20,map.height-18)}}
- function refresh(){range.disabled=!hasScale();const link=patrolLink.value;patrolLink.replaceChildren(new Option('Automatic — nearest route within 2 m',''),new Option('Unassigned','none'));for(const f of items.filter(f=>f.kind==='Patrol route'))patrolLink.add(new Option(f.label,f.id));patrolLink.value=link;list.replaceChildren();el('h3','Placed security assets',list);for(const k of new Set(items.map(f=>f.kind))){const row=el('div','',list);btn(row,(hidden.has(k)?'Show ':'Hide ')+k,()=>{snap();hidden.has(k)?hidden.delete(k):hidden.add(k);refresh()});for(const [i,f] of items.entries())if(f.kind===k){const b=btn(list,(i===selected?'✓ ':'')+f.label+(f.kind==='Patrol route'?' · '+patrolText(f):f.points.length>1&&f.kind!=='Security zone'?' · '+(localImage&&!metresPerPixel?'Uncalibrated':(length(f.points)*(localImage?metresPerPixel:1)).toFixed(1)+' m'):''),()=>selectAsset(i));b.style.cssText='display:block;width:100%;margin:4px 0;text-align:left'}}paint()}
+ const collapsed=new Set();
+ function refresh(){
+  range.disabled=!hasScale();
+  const wanted=kind.value,isCamera=cameraKinds.has(wanted);
+  for(const [fields,visible] of [[[bearing,range,fov,fovSlider],isCamera],[[patrolSpeed,dwell],wanted==='Patrol route'],[[patrolLink],wanted==='Checkpoint']]){
+   for(const control of fields){control.hidden=!visible;control.previousElementSibling.hidden=!visible}
+  }
+  coverageNote.hidden=!isCamera;
+  placeTool.setAttribute('aria-pressed',String(mode==='place'));
+  selectTool.setAttribute('aria-pressed',String(mode==='select'));
+  updateAsset.disabled=deleteAsset.disabled=selected<0;
+  finishRoute.hidden=step!==3||!routes.has(wanted)||!draft.length;
+  const link=patrolLink.value;
+  patrolLink.replaceChildren(new Option('Automatic — nearest clear match within 2 m',''),new Option('Exclude from patrols','none'));
+  for(const f of items.filter(f=>f.kind==='Patrol route'))patrolLink.add(new Option(f.label,f.id));
+  patrolLink.value=link;
+  if(patrolLink.selectedIndex<0)patrolLink.value='';
+  list.replaceChildren();
+  el('h3','Placed security assets',list);
+  for(const k of new Set(items.map(f=>f.kind))){
+   const disclosure=el('details','',list);disclosure.open=!collapsed.has(k);
+   const count=items.filter(f=>f.kind===k).length;
+   el('summary',k+' · '+count,disclosure);
+   disclosure.ontoggle=()=>{if(disclosure.isConnected){disclosure.open?collapsed.delete(k):collapsed.add(k)}};
+   btn(list,(hidden.has(k)?'Show ':'Hide ')+k,()=>{snap();hidden.has(k)?hidden.delete(k):hidden.add(k);refresh()});
+   for(const [i,f] of items.entries())if(f.kind===k){
+    const detail=f.kind==='Patrol route'?patrolText(f):f.kind==='Checkpoint'?(assignedRoute(f)?.label||'Unassigned'):
+     f.points.length>1&&f.kind!=='Security zone'?(hasScale()?(length(f.points)*metric()).toFixed(1)+' m':'Uncalibrated'):'';
+    const b=btn(disclosure,(i===selected?'✓ ':'')+f.label+(detail?' · '+detail:''),()=>selectAsset(i));
+    b.style.cssText='display:block;width:100%;margin:4px 0;text-align:left';
+   }
+  }
+  paint();
+ }
  const values=()=>({kind:kind.value,colour:colour.value,label:label.value.trim(),speed:Math.max(.1,Number(patrolSpeed.value)||3),dwell:Math.max(0,Number(dwell.value)||0),patrolId:patrolLink.value,note:note.value,bearing:Number(bearing.value)||0,range:(hasScale()?Math.max(0,Number(range.value)||0):0),fov:Math.max(1,Math.min(360,Number(fov.value)||90))});
- function add(points){snap();const v=values();items.push({...v,id:assetId(),label:v.label||nextLabel(v.kind),points});selected=items.length-1;label.value='';draft=[];refresh()}
- btn(top,'Place / draw',()=>{mode='place';selected=-1;draft=[];status.textContent='Click map to place assets; routes use multiple clicks and Finish route.'});
- btn(top,'Select / pan',()=>{mode='select';draft=[];paint()});btn(top,'End / finish route',()=>{if(step!==3||!routes.has(kind.value))return;if(kind.value==='Security zone'?validRing(draft):lineValid(draft))add(draft);else status.textContent='Add distinct vertices without crossing the zone outline.'});
+ function add(points){snap();const v=values();items.push({...v,id:assetId(),label:v.label||nextLabel(v.kind),points});selected=-1;label.value='';draft=[];refresh()}
+ const placeTool=btn(top,'Place / draw',()=>{mode='place';selected=-1;draft=[];label.value='';note.value='';status.textContent='Choose a tool, then click the map to place it.';refresh()});
+ const selectTool=btn(top,'Select / pan',()=>{mode='select';draft=[];refresh()});const finishRoute=btn(top,'End / finish route',()=>{if(step!==3||!routes.has(kind.value))return;if(kind.value==='Security zone'?validRing(draft):lineValid(draft))add(draft);else status.textContent='Add distinct vertices without crossing the zone outline.'});
  btn(top,'Undo',()=>{if(history.length){future.push(current());restorePlan(JSON.parse(history.pop()))}});btn(top,'Redo',()=>{if(future.length){history.push(current());restorePlan(JSON.parse(future.pop()))}});
  btn(top,'Rotate',()=>{angle+=Math.PI/12;paint()});btn(top,'Fit map',()=>{zoom=1;panX=panY=0;paint()});
- btn(side,'Update selected',()=>{if(selected>=0){snap();const v=values();items[selected]={...items[selected],...v,label:v.label||items[selected].label,kind:items[selected].kind};refresh()}});btn(side,'Delete selected',()=>{if(selected>=0){snap();items.splice(selected,1);selected=-1;refresh()}});
+ const updateAsset=btn(side,'Update selected',()=>{if(selected>=0){snap();const v=values();items[selected]={...items[selected],...v,label:v.label||items[selected].label,kind:items[selected].kind};refresh()}});const deleteAsset=btn(side,'Delete selected',()=>{if(selected>=0){snap();items.splice(selected,1);selected=-1;refresh()}});
  btn(top,'Save JSON',()=>{if(!ready())return;if(draft.length||siteBoundary.length&&!validRing(siteBoundary))return status.textContent='Finish or clear the current drawing before saving.';download('TALOS-security-demo.json',new Blob([JSON.stringify({schema:'talos-security-1',name:name.value,fingerprint:sourceId||fingerprint,calibration,metresPerPixel,siteBoundary,items,hidden:[...hidden],training,counters,view:{angle,zoom,panX,panY}},null,2)],{type:'application/json'}))});
- fovSlider.oninput=()=>{fov.value=fovSlider.value;if(selected>=0&&cameraKinds.has(items[selected].kind)){items[selected].fov=Number(fov.value);paint()}};fovSlider.onpointerdown=()=>{if(selected>=0)snap()};fov.onchange=()=>{fov.value=Math.max(1,Math.min(360,Number(fov.value)||90));fovSlider.value=fov.value;if(selected>=0&&cameraKinds.has(items[selected].kind)){snap();items[selected].fov=Number(fov.value);paint()}};const input=el('input','',root);input.type='file';input.accept='.json';input.hidden=true;btn(top,'Open JSON',()=>input.click());input.onchange=async()=>{try{
+ let cameraEdit=null;
+ function applyCamera(){
+  const f=items[selected];if(!f||!cameraKinds.has(f.kind))return;
+  const next=values();
+  if(f.fov===next.fov&&f.bearing===next.bearing&&f.range===next.range)return;
+  if(!cameraEdit){snap();cameraEdit=f.id}
+  Object.assign(f,{fov:next.fov,bearing:next.bearing,range:next.range});paint();
+ }
+ fovSlider.oninput=()=>{fov.value=fovSlider.value;applyCamera()};
+ fov.oninput=()=>{fovSlider.value=fov.value;applyCamera()};
+ bearing.oninput=range.oninput=applyCamera;
+ for(const control of [fovSlider,fov,bearing,range]){
+  control.onchange=()=>{cameraEdit=null;refresh()};
+  control.onblur=()=>{cameraEdit=null};
+ }
+ for(const control of [patrolLink,patrolSpeed,dwell]){
+  control.onchange=()=>{
+   if(!items[selected])return;
+   const v=values();snap();
+   if(control===patrolLink)items[selected].patrolId=v.patrolId;
+   else if(control===patrolSpeed)items[selected].speed=v.speed;
+   else items[selected].dwell=v.dwell;
+   refresh();
+  };
+ }
+ const input=el('input','',root);input.type='file';input.accept='.json';input.hidden=true;btn(top,'Open JSON',()=>input.click());input.onchange=async()=>{try{
   const file=input.files[0];if(!file)return;
   const p=JSON.parse(await file.text());
   if(!ready()||p.schema!=='talos-security-1'||p.fingerprint!==(sourceId||fingerprint))throw Error('Load the matching imagery before opening this plan.');
@@ -2483,16 +2575,127 @@ async function startSecurityPlanner(){
   if(!Array.isArray(ring)||!ring.every(pointValid)||ring.length&&!validRing(ring)||!Array.isArray(layers)||!layers.every(k=>Object.hasOwn(palette,k))||
     !Array.isArray(p.items)||!p.items.every(f=>f&&Object.hasOwn(palette,f.kind)&&Array.isArray(f.points)&&f.points.every(pointValid)&&
       (f.kind==='Security zone'?validRing(f.points):routes.has(f.kind)?lineValid(f.points):f.points.length===1)&&
-      typeof f.label==='string'&&typeof f.note==='string'&&/^#[a-f0-9]{6}$/i.test(f.colour)&&Number.isFinite(f.bearing)&&Number.isFinite(f.range)&&f.range>=0&&Number.isFinite(f.fov)&&f.fov>=1&&f.fov<=360))throw Error('Plan contains invalid geometry or asset properties.');
+      typeof f.label==='string'&&typeof f.note==='string'&&(f.speed==null||Number.isFinite(f.speed)&&f.speed>0)&&
+      (f.dwell==null||Number.isFinite(f.dwell)&&f.dwell>=0)&&/^#[a-f0-9]{6}$/i.test(f.colour)&&Number.isFinite(f.bearing)&&Number.isFinite(f.range)&&f.range>=0&&Number.isFinite(f.fov)&&f.fov>=1&&f.fov<=360))throw Error('Plan contains invalid geometry or asset properties.');
   if(localImage&&p.metresPerPixel!=null&&!(Number.isFinite(p.metresPerPixel)&&p.metresPerPixel>0))throw Error('Invalid reference scale in plan.');
   if(localImage){metresPerPixel=p.metresPerPixel??null;calibration=metresPerPixel?'Manual reference scale only':'Uncalibrated'}
   training=training||p.training===true;
   history=[];future=[];calPoints=[];name.value=typeof p.name==='string'?p.name:'';
   angle=Number.isFinite(p.view?.angle)?p.view.angle:0;zoom=Number.isFinite(p.view?.zoom)?Math.max(1,Math.min(80,p.view.zoom)):1;
   panX=Number.isFinite(p.view?.panX)?p.view.panX:0;panY=Number.isFinite(p.view?.panY)?p.view.panY:0;
-  Object.assign(counters,p.counters||{});restorePlan({items:p.items.map(f=>({...f,id:f.id||assetId()})),siteBoundary:ring,hidden:layers});go(4);
+  for(const k of Object.keys(counters))delete counters[k];
+  for(const [k,v] of Object.entries(p.counters||{}))if(Object.hasOwn(palette,k)&&Number.isSafeInteger(v)&&v>=0)counters[k]=v;
+  restorePlan({items:p.items.map(f=>({...f,id:f.id||assetId()})),siteBoundary:ring,hidden:layers});go(4);
  }catch(e){status.textContent=e.message}finally{input.value=''}};
- const reportButton=btn(top,'Security PDF report',()=>{if(!ready())return;const w=window.open('','_blank');if(!w)return status.textContent='Allow pop-ups to open the printable report.';const d=w.document;d.title='TALOS Security Deployment';const style=d.createElement('style');style.textContent='body{font:14px system-ui;color:#13243a;margin:32px}h1,h2{color:#13243a}table{border-collapse:collapse;width:100%}td,th{padding:9px;border-bottom:1px solid #ccd5df;text-align:left;vertical-align:top}img{max-width:100%;max-height:65vh}tr{break-inside:avoid}@media print{button{display:none}}';d.head.append(style);const add=(tag,t,parent=d.body)=>{const e=d.createElement(tag);e.textContent=t;parent.append(e);return e};add('h1','TALOS | Security Deployment');add('h2',name.value);add('p',(training?'FICTIONAL TRAINING PLAN — ':'')+calibration+' · Indicative coverage, not verified visibility.');const print=add('button','Print / Save as PDF');print.onclick=()=>w.print();const old=selected;selected=-1;paint();const img=add('img','');img.src=map.toDataURL('image/png');selected=old;paint();const table=add('table','');const head=add('tr','',table);for(const t of ['Asset / type','Location','Planning details'])add('th',t,head);for(const f of [...items].sort((a,b)=>a.kind.localeCompare(b.kind)||a.label.localeCompare(b.label))){const row=add('tr','',table);add('td',f.label+' — '+f.kind,row);const loc=add('td',localImage?'No absolute georeference':(f.points.length>1?'Start: ':'')+'BNG E '+f.points[0][0].toFixed(2)+' N '+f.points[0][1].toFixed(2),row);if(!localImage&&typeof window.proj4==='function'){try{const [lon,lat]=window.proj4('+proj=tmerc +lat_0=49 +lon_0=-2 +k=0.9996012717 +x_0=400000 +y_0=-100000 +ellps=airy +towgs84=446.448,-125.157,542.06,0.1502,0.247,0.8421,-20.4894 +units=m +no_defs','EPSG:4326',f.points[0]);add('div',lat.toFixed(6)+', '+lon.toFixed(6)+' (approx.)',loc);const link=add('a','Google Maps',loc);link.href='https://www.google.com/maps/search/?api=1&query='+lat+','+lon;const wl=add('a',' · what3words map',loc);wl.href='https://what3words.com/'+lat+','+lon}catch(e){add('div','GPS conversion unavailable',loc)}}const details=f.kind==='Patrol route'?patrolText(f):f.kind==='Checkpoint'?'Patrol: '+(assignedRoute(f)?.label||'Unassigned'):cameraKinds.has(f.kind)?'Direction '+Math.round(f.bearing)+'° · FOV '+f.fov+'° · range '+f.range+' m':'';add('td',details+' '+f.note,row)}add('p','Coordinates for line and area assets refer to their first vertex. what3words map links are not resolved three-word addresses.');});btn(top,'PNG',()=>{if(!ready())return;map.toBlob(b=>{if(b)download('TALOS-security-plan.png',b)})});btn(top,'Exit',()=>{if(!(items.length||siteBoundary.length)||confirm('Exit security planning? Save your JSON first.'))location.href=location.pathname});
+ function patrolMap(route,checks){
+  const output=el('canvas','');output.width=1100;output.height=625;
+  const frame=[route,...checks.map(row=>row.checkpoint)];
+  let view;
+  if(localImage){
+   const points=frame.flatMap(feature=>feature.points).map(point=>rotatePair(...point,angle));
+   const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+   const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
+   const ratio=.72*Math.min(output.width/Math.max(1,right-left),output.height/Math.max(1,bottom-top));
+   view={ratio,x:output.width/2-(left+right)*ratio/2,y:output.height/2-(top+bottom)*ratio/2};
+   const c=output.getContext('2d');
+   c.fillStyle='#0e1d30';c.fillRect(0,0,output.width,output.height);
+   c.save();c.translate(view.x,view.y);c.scale(ratio,ratio);c.rotate(angle);c.drawImage(localImage,0,0);c.restore();
+  }else{
+   view=mapFrame(output,frame,{angle});renderMap(output,[],{projection:view,compass:true});
+  }
+  const locate=point=>{
+   const [x,y]=localImage?rotatePair(...point,angle):orientedPixel(...pixel(point),angle);
+   return [x*view.ratio+view.x,y*view.ratio+view.y];
+  };
+  const c=output.getContext('2d');
+  c.beginPath();route.points.forEach((p,i)=>i?c.lineTo(...locate(p)):c.moveTo(...locate(p)));
+  c.lineWidth=9;c.strokeStyle='#091320';c.stroke();c.lineWidth=5;c.strokeStyle='#4ade80';c.stroke();
+  checks.forEach(({checkpoint},i)=>{
+   const [x,y]=locate(checkpoint.points[0]);c.beginPath();c.arc(x,y,13,0,Math.PI*2);
+   c.fillStyle='#ffe066';c.fill();c.font='bold 15px system-ui';c.textAlign='center';c.textBaseline='middle';
+   c.fillStyle='#091320';c.fillText(i+1,x,y);
+  });
+  return output.toDataURL('image/png');
+ }
+ function deploymentReport(){
+  if(!ready())return;
+  const report=window.open('','_blank');if(!report){status.textContent='Allow pop-ups to open the printable report.';return}
+  const d=report.document;d.title='TALOS Security Deployment';
+  const style=d.createElement('style');
+  style.textContent='body{font:14px system-ui;color:#13243a;margin:32px}header{background:#13243a;color:white;padding:20px}table{border-collapse:collapse;width:100%;margin-bottom:20px}th{background:#eaf1f8}td,th{padding:8px;border-bottom:1px solid #ccd5df;text-align:left;vertical-align:top}img{display:block;width:100%;max-height:64vh;object-fit:contain}tr,figure{break-inside:avoid}figure{margin:16px 0}.patrol{break-before:page}.training{font-weight:bold;background:#fff4ce;padding:8px}@media print{button{display:none}thead{display:table-header-group}}';
+  d.head.append(style);
+  const add=(tag,text,parent=d.body)=>{const node=d.createElement(tag);node.textContent=text;parent.append(node);return node};
+  const table=(columns,parent=d.body)=>{
+   const node=add('table','',parent),head=add('tr','',add('thead','',node));
+   for(const col of columns)add('th',col,head);
+   return add('tbody','',node);
+  };
+  const row=(parent,entries)=>{
+   const tr=add('tr','',parent);return entries.map(value=>add('td',value,tr));
+  };
+  const graphic=(parent,url,caption)=>{
+   const figure=add('figure','',parent),image=add('img','',figure);image.src=url;image.alt=caption;add('figcaption',caption,figure);
+  };
+  const location=(cell,point)=>{
+   if(localImage){cell.textContent='Image coordinates only';return}
+   cell.textContent='BNG E '+point[0].toFixed(2)+' N '+point[1].toFixed(2);
+   if(typeof window.proj4!=='function'){add('div','GPS conversion unavailable',cell);return}
+   let lon,lat;
+   try{[lon,lat]=window.proj4('+proj=tmerc +lat_0=49 +lon_0=-2 +k=0.9996012717 +x_0=400000 +y_0=-100000 +ellps=airy +towgs84=446.448,-125.157,542.06,0.1502,0.247,0.8421,-20.4894 +units=m +no_defs','EPSG:4326',point)}catch{add('div','GPS conversion unavailable',cell);return}
+   if(!Number.isFinite(lat)||!Number.isFinite(lon))return;
+   const pair=lat.toFixed(6)+','+lon.toFixed(6);
+   add('div',pair+' (approx.)',cell);
+   const link=add('a','Google Maps',cell);
+   link.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(pair);
+   link.target='_blank';link.rel='noopener noreferrer';
+  };
+  const masthead=add('header','');
+  add('small','SECURIT GROUP · AERIAL INTELLIGENCE',masthead);add('h1','TALOS Security Deployment',masthead);
+  add('h2',name.value||'Security plan');
+  if(training)add('p','FICTIONAL TRAINING PLAN — NOT FOR OPERATIONAL USE').className='training';
+  add('p',calibration+' · Prepared '+new Date().toLocaleDateString('en-GB'));
+  add('button','Print / Save as PDF').onclick=()=>report.print();
+  const savedView={selected,zoom,panX,panY,draft,layers:[...hidden]};
+  try{
+   selected=-1;draft=[];zoom=1;panX=panY=0;hidden.clear();paint();
+   graphic(d.body,map.toDataURL('image/png'),'Annotated site overview · all asset layers');
+  }finally{
+   ({selected,zoom,panX,panY,draft}=savedView);
+   for(const layer of savedView.layers)hidden.add(layer);
+   paint();
+  }
+  add('h2','Asset totals by classification');
+  const totals=table(['Classification','Assets']);
+  for(const kind of [...new Set(items.map(f=>f.kind))].sort())row(totals,[kind,items.filter(f=>f.kind===kind).length]);
+  add('h2','Individual asset schedule');
+  const assets=table(['Reference / classification','Location or first vertex','Deployment instructions']);
+  for(const f of [...items].sort((a,b)=>a.kind.localeCompare(b.kind)||a.label.localeCompare(b.label,undefined,{numeric:true}))){
+   const details=f.kind==='Patrol route'?patrolText(f):f.kind==='Checkpoint'?'Patrol: '+(assignedRoute(f)?.label||'Unassigned'):
+    cameraKinds.has(f.kind)?'Direction '+Math.round(f.bearing)+'° · FOV '+f.fov+'° · '+(hasScale()?'range '+f.range+' m':'range unavailable'):'';
+   const [,cell]=row(assets,[f.label+' — '+f.kind,'',[details,f.note].filter(Boolean).join(' · ')]);
+   location(cell,f.points[0]);
+  }
+  for(const route of items.filter(f=>f.kind==='Patrol route')){
+   const section=add('section','');section.className='patrol';
+   const checks=orderedChecks(route),closed=samePoint(route.points[0],route.points.at(-1));
+   add('h2',route.label+' · '+(closed?'Closed patrol':'Open patrol'),section);
+   add('p',patrolText(route)+' · '+(route.speed??3)+' km/h · '+(route.dwell??30)+' s per inspection',section);
+   if(route.note)add('p',route.note,section);
+   graphic(section,patrolMap(route,checks),'Patrol route and numbered checkpoints in travel order');
+   const schedule=table(['Order','Checkpoint','Distance along route','Location','Instructions'],section);
+   checks.forEach(({checkpoint,along},i)=>{
+    const cells=row(schedule,[i+1,checkpoint.label,hasScale()?(along*metric()).toFixed(1)+' m':'Unavailable','',checkpoint.note]);
+    location(cells[3],checkpoint.points[0]);
+   });
+  }
+  const orphaned=items.filter(f=>f.kind==='Checkpoint'&&!assignedRoute(f));
+  if(orphaned.length)add('p','Unassigned checkpoints: '+orphaned.map(f=>f.label).join(', '));
+  add('h2','Planning limitations');
+  add('p','Coverage is indicative. It does not model terrain, obstructions or detection. Patrol times assume the selected speed plus checkpoint inspection time.');
+  add('p','Latitude and longitude use an approximate OSGB36 transformation. Use the British National Grid coordinates for the plan and validate any deployment positions on site.');
+ }
+ const reportButton=btn(top,'Security PDF report',deploymentReport);
+ btn(top,'PNG',()=>{if(!ready())return;map.toBlob(b=>{if(b)download('TALOS-security-plan.png',b)})});btn(top,'Exit',()=>{if(!(items.length||siteBoundary.length)||confirm('Exit security planning? Save your JSON first.'))location.href=location.pathname});
  map.onwheel=e=>{
   if(!projection)return;e.preventDefault();
   const x=e.offsetX,y=e.offsetY,old=zoom;
@@ -2504,20 +2707,23 @@ async function startSecurityPlanner(){
   if(!projection||e.button!==0)return;
   const x=e.offsetX,y=e.offsetY;
   const vertex=step===2?siteBoundary.findIndex(p=>Math.hypot(at(p)[0]-x,at(p)[1]-y)<12):-1;
-  const f=items[selected],rotating=step===3&&f&&cameraKinds.has(f.kind)&&Math.hypot(handle(f)[0]-x,handle(f)[1]-y)<14;if(rotating)snap();drag={x,y,px:panX,py:panY,moved:false,vertex,rotating};
+  const f=items[selected],editing=step===3&&mode==='select'&&f&&!hidden.has(f.kind);
+  const rotating=editing&&cameraKinds.has(f.kind)&&Math.hypot(handle(f)[0]-x,handle(f)[1]-y)<14;
+  const moving=editing&&f.points.length===1&&Math.hypot(at(f.points[0])[0]-x,at(f.points[0])[1]-y)<12;
+  drag={x,y,px:panX,py:panY,moved:false,vertex,rotating,moving,saved:false};
   map.setPointerCapture(e.pointerId);
  };
  map.onpointermove=e=>{
   if(!drag)return;
   const x=e.offsetX,y=e.offsetY;
   if(Math.hypot(x-drag.x,y-drag.y)>4)drag.moved=true;
-  if(drag.rotating){const f=items[selected],p=at(f.points[0]);f.bearing=(Math.atan2(x-p[0],-(y-p[1]))*180/Math.PI-angle*180/Math.PI+720)%360;bearing.value=Math.round(f.bearing);paint();return}if(drag.moved&&mode==='select'&&drag.vertex<0){panX=drag.px+x-drag.x;panY=drag.py+y-drag.y;paint()}
+  if(drag.moved&&(drag.rotating||drag.moving)){if(!drag.saved){snap();drag.saved=true}const f=items[selected];if(drag.moving&&!drag.rotating){const point=from(x,y);if(inside(point))f.points=[point];paint();return}const p=at(f.points[0]);f.bearing=(Math.atan2(x-p[0],-(y-p[1]))*180/Math.PI-angle*180/Math.PI+720)%360;bearing.value=Math.round(f.bearing);paint();return}if(drag.moved&&mode==='select'&&drag.vertex<0){panX=drag.px+x-drag.x;panY=drag.py+y-drag.y;paint()}
  };
- map.onpointercancel=()=>{drag=null};
+ map.onpointercancel=()=>{if(drag?.saved)restorePlan(JSON.parse(history.pop()));drag=null};
  map.onpointerup=e=>{
   const d=drag;drag=null;if(!projection||!d)return;
   const x=e.offsetX,y=e.offsetY,p=from(x,y);
-  if(d.rotating)return;if(d.moved){
+  if(d.moved&&(d.rotating||d.moving)){refresh();return}if(d.moved){
    if(d.vertex>=0&&inside(p)){
     const changed=siteBoundary.map((v,i)=>i===d.vertex?p:v);
     if(changed.length<3||validRing(changed)){snap();siteBoundary=changed;paint()}
@@ -2533,7 +2739,7 @@ async function startSecurityPlanner(){
    if(d.vertex>=0)return;
    snap();siteBoundary.push(p);paint();return;
   }
-  if(step===3&&mode==='place'&&inside(p)){const hit=items.findLastIndex(f=>!hidden.has(f.kind)&&f.points.length===1&&Math.hypot(at(f.points[0])[0]-x,at(f.points[0])[1]-y)<12);if(hit>=0&&!draft.length){selectAsset(hit);return}if(routes.has(kind.value)){if(kind.value==='Patrol route'&&draft.length>=3&&Math.hypot(at(draft[0])[0]-x,at(draft[0])[1]-y)<12){add([...draft,draft[0]]);return}draft.push(p);paint()}else add([p]);return}
+  if(step===3&&mode==='place'&&inside(p)){const hit=items.findLastIndex(f=>!hidden.has(f.kind)&&f.points.length===1&&Math.hypot(at(f.points[0])[0]-x,at(f.points[0])[1]-y)<12);if(hit>=0&&!draft.length){selectAsset(hit);return}if(routes.has(kind.value)){if(kind.value==='Patrol route'&&draft.length>=3&&Math.hypot(at(draft[0])[0]-x,at(draft[0])[1]-y)<12){add([...draft,draft[0]]);return}if(!draft.length||!samePoint(p,draft.at(-1)))draft.push(p);refresh()}else add([p]);return}
   if((step===3||step===4)&&mode==='select'){
    const i=items.findLastIndex(f=>!hidden.has(f.kind)&&f.points.some((vertex,j)=>{
     const a=at(vertex);
@@ -2564,6 +2770,7 @@ async function startSecurityPlanner(){
    const direction=localImage?'Indicative direction (degrees from image up)':'Indicative direction (degrees from grid north)';
    bearing.setAttribute('aria-label',direction);bearing.previousElementSibling.textContent=direction;metresPerPixel=null;calPoints=[];
    angle=panX=panY=0;zoom=1;projection=null;reached=0;history=[];future=[];
+   for(const k of Object.keys(counters))delete counters[k];
    restorePlan({items:[],siteBoundary:[],hidden:[]});go(1);
   }catch(e){({meta,raster,activeMapImage,fingerprint}=previous);projection=null;paint();status.textContent=e.message}
   finally{loading=false;demo.disabled=openLocal.disabled=false}
@@ -2577,7 +2784,7 @@ async function startSecurityPlanner(){
  const next=btn(panel,'Continue',()=>{
   if(step===1&&!hasScale())return status.textContent='Calibrate or choose Skip calibration.';
   if(step===2&&!validRing(siteBoundary))return status.textContent='Draw a boundary with at least three distinct vertices and no crossing edges, or skip it.';
-  if(step===2){let best=0,edge=0;for(let i=0;i<siteBoundary.length;i++){const a=localImage?siteBoundary[i]:pixel(siteBoundary[i]),b=localImage?siteBoundary[(i+1)%siteBoundary.length]:pixel(siteBoundary[(i+1)%siteBoundary.length]);const d=Math.hypot(b[0]-a[0],b[1]-a[1]);if(d>best){best=d;edge=Math.atan2(b[1]-a[1],b[0]-a[0])}}angle=-edge;zoom=1;panX=panY=0;go(3);requestAnimationFrame(()=>{paint();if(!projection)return;const pts=siteBoundary.map(at),xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),w=Math.max(...xs)-Math.min(...xs),h=Math.max(...ys)-Math.min(...ys);zoom=Math.max(1,Math.min(80,.85*Math.min(map.width/Math.max(1,w),map.height/Math.max(1,h))));panX=(map.width/2-(Math.max(...xs)+Math.min(...xs))/2)*zoom;panY=(map.height/2-(Math.max(...ys)+Math.min(...ys))/2)*zoom;paint()});return}go(Math.min(5,step+1));
+  if(step===2){let best=0,edge=0;for(let i=0;i<siteBoundary.length;i++){const a=localImage?siteBoundary[i]:pixel(siteBoundary[i]),b=localImage?siteBoundary[(i+1)%siteBoundary.length]:pixel(siteBoundary[(i+1)%siteBoundary.length]);const d=Math.hypot(b[0]-a[0],b[1]-a[1]);if(d>best){best=d;edge=Math.atan2(b[1]-a[1],b[0]-a[0])}}angle=(((-edge+Math.PI/2)%Math.PI)+Math.PI)%Math.PI-Math.PI/2;zoom=1;panX=panY=0;go(3);requestAnimationFrame(()=>{paint();if(!projection)return;const pts=siteBoundary.map(at),xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),w=Math.max(...xs)-Math.min(...xs),h=Math.max(...ys)-Math.min(...ys);zoom=Math.max(1,Math.min(80,.85*Math.min(map.width/Math.max(1,w),map.height/Math.max(1,h))));panX=(map.width/2-(Math.max(...xs)+Math.min(...xs))/2)*zoom;panY=(map.height/2-(Math.max(...ys)+Math.min(...ys))/2)*zoom;paint()});return}go(Math.min(5,step+1));
  });
  const skip=btn(panel,'Skip',()=>{
   if(step===1){calibration='Uncalibrated';metresPerPixel=null;calPoints=[]}
@@ -2604,7 +2811,7 @@ async function startSecurityPlanner(){
   openLocal.hidden=demo.hidden=n!==0;next.hidden=n===0||n===5;
   skip.hidden=!(n===1&&localImage||n===2);skip.textContent=n===1?'Skip calibration':'Skip boundary';
   maps.hidden=distance.hidden=calibrate.hidden=!(n===1&&localImage);clear.hidden=n!==2;
-  reportButton.hidden=n!==5;side.style.display=n>=3?'block':'none';calibrationBanner.hidden=n!==1;calibrationBanner.style.background=localImage?'#493a16':'#123c31';calibrationBanner.textContent=localImage?'Calibration required — establish a reference distance or skip.':'Georeferenced GeoTIFF detected — scale and coordinates loaded. No manual calibration required.';
+  reportButton.hidden=n!==5;placeTool.hidden=n!==3;selectTool.hidden=n<1||n>4;side.style.display=n===3||n===4?'block':'none';calibrationBanner.hidden=n!==1;calibrationBanner.style.background=localImage?'#493a16':'#123c31';calibrationBanner.textContent=localImage?'Calibration required — establish a reference distance or skip.':'Georeferenced GeoTIFF detected — scale and coordinates loaded. No manual calibration required.';
   status.textContent=['Choose local GeoTIFF, JPG or PNG, or load the Head Office demo.',localImage?'Click two points on the image and enter their known distance, or skip calibration.':'GeoTIFF georeferencing loaded. Confirm the source and continue.','Click around the operational boundary. Drag a vertex to edit it, or click the first vertex to close.','Choose a security tool and place assets. Finish multi-point shapes using Finish route.','Review, edit or hide assets and save your editable JSON.','Export the annotated PNG and save the editable JSON.'][n]+(n>=2?' · '+calibration:'');
   refresh();
  }

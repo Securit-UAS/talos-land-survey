@@ -47,17 +47,17 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
   await upload('Load local imagery',path.join(dir,tif));await phase('2. Calibration');await rendered();
   assert.equal((await save()).calibration,'GeoTIFF georeferenced');
   await click('Continue');await phase('3. Define site');
-  await click('Rotate');
   for(const coords of [[.43,.38],[.57,.38],[.57,.62],[.43,.62],[.43,.38]])await point(...coords);
   await phase('4. Plan security');
   await click('3. Define site');
+  await click('Fit map');
   const before=(await save()).siteBoundary;
   const box=await map.boundingBox();
   const vertex=await at(.43,.38),target=await at(.46,.41);
   await page.mouse.move(box.x+vertex.x,box.y+vertex.y);await page.mouse.down();await page.mouse.move(box.x+target.x,box.y+target.y,{steps:4});await page.mouse.up();
   const after=(await save()).siteBoundary;
   assert.notDeepEqual(before,after);await click('Undo');assert.deepEqual((await save()).siteBoundary,before);await click('Redo');
-  await click('Continue');await kind('Fixed Camera');
+  await click('Continue');await click('Fit map');await kind('Fixed Camera');
   await field('Reference / label').fill('Synthetic camera');
   await field('Indicative direction (degrees from grid north)').fill('35');
   await field('Indicative range (m)').fill('18');
@@ -66,7 +66,7 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
    await kind(label);await point(x,y);
   }
   for(const label of ['Patrol route','Fence','Security zone']){
-   await kind(label);await point(.47,.44);await point(.49,.50);await point(.51,.54);await click('Finish route');
+   await kind(label);await point(.47,.44);await point(.49,.50);await point(.51,.54);await click('End / finish route');
   }
   await button('Synthetic camera').click();await field('Indicative range (m)').fill('21');await click('Update selected');
   await click('Hide Fixed Camera');await click('Continue');
@@ -78,6 +78,7 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
   assert.equal((await save()).items.length,6);await click('Undo');assert.equal((await save()).items.length,7);await click('Redo');
   await upload('Open JSON',{name:'plan.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(planned))});
   await phase('5. Review');assert.deepEqual(await save(),planned);
+  await click('Rotate');
   await click('Continue');await phase('6. Report');
   assert.equal((await download('PNG')).subarray(1,4).toString(),'PNG');
   const formats=await page.evaluate(()=>['png','jpeg'].map(format=>{
@@ -94,11 +95,11 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
     assert.ok((await save()).metresPerPixel>0);
    }else{await click('Skip calibration');assert.equal((await save()).metresPerPixel,null)}
    await click('Skip boundary');assert.equal(await field('Indicative range (m)').isEnabled(),index===0);
-   await kind('Patrol route');await point(.43,.46);await point(.57,.46);await click('Finish route');
+   await kind('Patrol route');await point(.43,.46);await point(.57,.46);await click('End / finish route');
    await click('Select / pan');await point(.50,.46);
    await button(/^✓ Patrol route/).waitFor();
    if(index===1){
-    await planner.getByRole('button',{name:/Patrol route 1 · Uncalibrated/}).waitFor();
+    await planner.getByRole('button',{name:/Patrol route 0?1 · Uncalibrated/}).waitFor();
     await upload('Open JSON',{name:'wrong-source.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(planned))});
     await planner.getByText('Load the matching imagery before opening this plan.',{exact:true}).waitFor();
     assert.equal((await save()).items.length,1);
