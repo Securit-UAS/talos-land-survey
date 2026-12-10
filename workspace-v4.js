@@ -2348,7 +2348,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.4 Beta';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.11.0 Beta';
 setSurveyDetails();
 savedState = projectState();
 schedule();
@@ -2372,13 +2372,49 @@ function chooseSession(project){return new Promise(resolve=>{
  const error=el('p','',d);error.setAttribute('role','alert');d.addEventListener('cancel',e=>e.preventDefault());d.showModal();
 })}
 const maskControl=el('label','Outside boundary shading ',orientation);const shadeInput=el('input','',maskControl);shadeInput.id='boundary-shade';shadeInput.type='range';shadeInput.min=0;shadeInput.max=80;shadeInput.value=boundaryShade;shadeInput.setAttribute('aria-label','Outside boundary shading percentage');shadeInput.oninput=()=>{boundaryShade=Number(shadeInput.value);draw();if(!review.hidden)drawReview()};
-if(!academyMode){
+window.startTalosShowcase=async function(){
+ const root=el('section','',document.body);root.id='talos-showcase';root.style.cssText='position:fixed;inset:0;z-index:10000;background:#091320;color:#ecf4ff;display:flex;flex-direction:column;padding:20px;gap:12px;font:16px system-ui';
+ const top=el('div','',root);top.style.cssText='display:flex;align-items:center;gap:12px';const brand=el('strong','TALOS  /  LAND SURVEY · SHOWCASE',top);brand.style.flex='1';
+ let paused=false,speed=2,restart=false;
+ const pause=btn(top,'Pause',()=>{paused=!paused;pause.textContent=paused?'Resume':'Pause'});
+ const rate=el('select','',top);for(const n of [1,2,4])rate.add(new Option(n+'× speed',n));rate.value='2';rate.onchange=()=>speed=Number(rate.value);
+ btn(top,'Restart',()=>{restart=true;paused=false;pause.textContent='Pause'});btn(top,'Fullscreen',()=>{if(document.fullscreenElement)document.exitFullscreen();else root.requestFullscreen?.().catch(()=>{})});btn(top,'Exit',()=>location.href=location.pathname);
+ const heading=el('h1','Loading demonstration survey',root);heading.style.margin='0';const desc=el('p','Preparing the public Head Office dataset…',root);desc.style.margin='0';
+ const body=el('div','',root);body.style.cssText='display:flex;flex:1;min-height:0;gap:16px';const map=el('canvas','',body);map.style.cssText='width:75%;height:100%;object-fit:contain;background:#0e1d30;border-radius:12px';const side=el('div','',body);side.style.cssText='flex:1;overflow:auto;background:#13243a;padding:16px;border-radius:12px';
+ const footer=el('div','AUTOMATED DEMONSTRATION · TRAINING DATA · NOT A CERTIFIED SURVEY',root);footer.style.color='#9caec5';
+ const progress=el('progress','',root);progress.max=1;progress.value=0;progress.style.width='100%';
+ const wait=async ms=>{let elapsed=0,last=performance.now();while(elapsed<ms){await new Promise(r=>setTimeout(r,25));const now=performance.now();if(restart)throw 'restart';if(!paused)elapsed+=(now-last)*speed;last=now}};
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ try{
+ const response=await fetch('showcase-reference.json',{cache:'no-store'});if(!response.ok)throw Error('Showcase reference unavailable');const ref=await response.json();
+ demoLaunch.click();while(busy)await new Promise(r=>setTimeout(r,100));if(!meta||!fingerprint)throw Error(message.textContent||'Demo import failed');
+ const expected=JSON.parse(ref.fingerprint),actual=JSON.parse(fingerprint);if(expected.tiff!==actual.tiff||expected.tfw!==actual.tfw)throw Error('Hosted imagery does not match the showcase reference.');
+ const boundary=ref.features.filter(f=>boundaryKinds.has(f.kind));const manual=ref.features.filter(f=>!boundaryKinds.has(f.kind)&&!f.name?.endsWith(' — gap'));const gaps=ref.features.filter(f=>f.name?.endsWith(' — gap'));
+ const order=['Building footprint','Ancillary building','Car parking','Roads and vehicle access','Hardstanding','Grassland and landscaping','Hedge','Footpaths and pedestrian areas'];manual.sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind));
+ let tile=null,angle=0,frame=[],cursor=null,partial=null;
+ const paint=()=>{map.width=Math.max(320,Math.round(map.clientWidth));map.height=Math.max(240,Math.round(map.clientHeight));const projection=mapFrame(map,frame,{angle});renderMap(map,features,{projection,tile,compass:true});const c=map.getContext('2d');const at=p=>orientedPixel(...pixel(p),angle).map((v,i)=>v*projection.ratio+(i?projection.y:projection.x));if(partial?.points.length){c.beginPath();partial.points.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.strokeStyle='#ffe000';c.lineWidth=3;c.stroke()}if(cursor){const [x,y]=at(cursor);c.beginPath();c.moveTo(x,y);c.lineTo(x+4,y+21);c.lineTo(x+10,y+14);c.lineTo(x+19,y+11);c.closePath();c.fillStyle='white';c.fill();c.strokeStyle='#091320';c.stroke()}};
+ const stats=()=>{reconcile();side.replaceChildren();el('h2','Measurement schedule',side);if(recon?.total!=null){el('h1',recon.total.toFixed(2)+' m²',side);el('p','Operational land',side);el('p',((1-recon.gap/Math.max(recon.total,.0001))*100).toFixed(1)+'% classified',side);el('p','Remaining: '+recon.gap.toFixed(2)+' m²',side)}const totals={};for(const f of features){if(boundaryKinds.has(f.kind))continue;const m=measure(f);totals[f.kind]=(totals[f.kind]||0)+Number(m.to||0)}for(const [k,v] of Object.entries(totals))el('p',k+' · '+v.toFixed(2)+' m²',side)};
+ const scene=(title,copy)=>{heading.textContent=title;desc.textContent=copy};
+ const trace=async f=>{partial={points:[]};for(const p of [...f.points,f.points[0]]){cursor=p;partial.points.push(p);paint();await wait(210)}features.push(clone(f));partial=null;stats();paint();await wait(450)};
+ while(true){try{restart=false;features=[];recon=null;angle=0;frame=[];tile=null;cursor=null;partial=null;progress.value=0;scene('Survey package loaded','Aerial imagery, British National Grid georeferencing and control data.');stats();paint();await wait(3500);
+ scene('Control marker review','Simulated verification sequence — no measured verification results are claimed.');for(const g of gcps){cursor=g.p;side.replaceChildren();el('h2','Control marker '+g.id,side);el('p',g.status||'Control point',side);el('p','Illustrative review only',side);paint();await wait(1000)}cursor=null;
+ scene('Define operational boundary','Establish the land included in the survey.');for(const f of boundary)await trace(f);angle=ref.view.mapAngle;frame=boundary;paint();await wait(2000);
+ try{tile=await readSourceWindow(activeMapImage,sourceBounds(map,mapFrame(map,frame,{angle})),4096)}catch{}
+ for(let i=0;i<manual.length;i++){const f=manual[i];scene('Measure · '+f.kind,'Trace the feature using the saved survey geometry.');await trace(f);progress.value=.15+.55*(i+1)/manual.length}
+ scene('Reconcile remaining land','Identify gaps and review their classification. Replaying saved gap geometry.');stats();paint();await wait(3500);for(const f of gaps){features.push(clone(f))}stats();paint();progress.value=.8;await wait(3000);
+ scene('Group related measurements','Organise matching features while retaining their original classifications.');for(const kind of [...new Set(manual.map(f=>f.kind))]){const list=features.filter(f=>f.kind===kind);if(list.length>1){for(const f of list){f.reviewGroup='showcase-'+kind;f.reviewGroupName=kind}stats();await wait(500)}}
+ scene('Completed survey · report preview','Live measurement schedule and annotated map. Demonstration only.');cursor=null;paint();stats();progress.value=1;await wait(15000*speed);
+ }catch(e){if(e!=='restart')throw e}}
+ }catch(e){heading.textContent='Showcase unavailable';desc.textContent=String(e.message||e);side.textContent='Exit and retry once the matching public demonstration package is available.'}
+};
+if(!academyMode&&new URLSearchParams(location.search).get('mode')==='showcase'){window.startTalosShowcase()}else if(!academyMode){
  const welcome=el('dialog','',document.body);welcome.className='talos-entry';
  const brand=el('div','TALOS',welcome);brand.className='entry-brand';el('span','LAND SURVEY',brand);el('small','SECURIT GROUP · AERIAL INTELLIGENCE',brand);
  el('h1','Welcome to your survey workspace',welcome);el('p','How would you like to get started?',welcome);
  entryCard(welcome,'▣','Load a project','Import a survey package and begin or resume operational survey work.','#519df1',()=>{welcome.close();modal.showModal();folder.click()});
  entryCard(welcome,'◇','Demo Mode','Explore TALOS with a preloaded demonstration survey. Experiment freely.','#4ade80',()=>{welcome.close();modal.showModal();demoLaunch.click()});
  entryCard(welcome,'✦','Training Mode','Learn how to complete a land survey, one step at a time. No experience required.','#fbbf24',()=>{window.open(location.pathname+'?mode=academy','_blank','noopener')});
+ entryCard(welcome,'▶','Showcase Mode','Watch an automated survey demonstration.','#519df1',()=>window.open(location.pathname+'?mode=showcase','_blank','noopener'));
  welcome.showModal();
 }
 })();
