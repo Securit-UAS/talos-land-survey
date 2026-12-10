@@ -1265,12 +1265,12 @@ $('export').onclick = () => {
   download('measurements.csv', new Blob([scheduleCsv(rows)], {type:'text/csv;charset=utf-8'}));
 };
 
-$('report').onclick = async () => {
+async function buildSurveyReport(embeddedDocument=null) {
   if (!meta || qa.conflict) return alert('Load imagery and resolve map alignment first.');
-  const popup = window.open('', '_blank');
-  if (!popup) return alert('Allow popups to open the survey report.');
+  const popup = embeddedDocument ? null : window.open('', '_blank');
+  if (!popup && !embeddedDocument) return alert('Allow popups to open the survey report.');
   reconcile();
-  const details = readSurveyDetails(), d = popup.document;
+  const details = readSurveyDetails(), d = embeddedDocument || popup.document;
   d.documentElement.lang = 'en-GB';
   d.title = 'TALOS Land Survey — ' + ($('site').value || 'Unnamed survey');
   const style = el('style', '', d.head);
@@ -1291,10 +1291,11 @@ $('report').onclick = async () => {
   const print = d.createElement('button');
   print.type = 'button'; print.textContent = 'Print / Save PDF';
   print.style.cssText = 'padding:10px 18px;background:#13243a;color:white;border:0;border-radius:6px;cursor:pointer';
-  d.body.appendChild(print);
+  if(!embeddedDocument){d.body.appendChild(print);
   print.addEventListener('click', () => { popup.focus(); popup.print(); });
   el('p', 'If the print dialog does not open, use Cmd+P (Mac) or Ctrl+P (Windows) in this report tab.', d.body).className='print-help';
-  style.textContent += '@media print {.print-help{display:none}}';
+  style.textContent += '@media print {.print-help{display:none}}';}
+  if(embeddedDocument)style.textContent+='body{padding:24px 36px;box-sizing:border-box}';
   const header = el('header', '', d.body);
   el('div', 'SECURIT GROUP · AERIAL INTELLIGENCE', header);
   el('h1', 'TALOS Land Survey', header);
@@ -1359,12 +1360,9 @@ $('report').onclick = async () => {
       members.map(featureId).join(', '), formatTotals(groupMeasurements(members, measure))]);
   }
   classTotals(d.body);
-  d.close();
-  academyReport=true;
-  refreshAcademy();
-  popup.focus();
-  print.focus();
-};
+  if(!embeddedDocument){d.close();academyReport=true;refreshAcademy();popup.focus();print.focus();}
+}
+$('report').onclick=()=>buildSurveyReport();
 
 
 /* V0.7 guided interface: presentation only, shared survey state. */
@@ -2348,7 +2346,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.11.0 Beta';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.11.1 Beta';
 setSurveyDetails();
 savedState = projectState();
 schedule();
@@ -2403,7 +2401,11 @@ window.startTalosShowcase=async function(){
  for(let i=0;i<manual.length;i++){const f=manual[i];scene('Measure · '+f.kind,'Trace the feature using the saved survey geometry.');await trace(f);progress.value=.15+.55*(i+1)/manual.length}
  scene('Reconcile remaining land','Identify gaps and review their classification. Replaying saved gap geometry.');stats();paint();await wait(3500);for(const f of gaps){features.push(clone(f))}stats();paint();progress.value=.8;await wait(3000);
  scene('Group related measurements','Organise matching features while retaining their original classifications.');for(const kind of [...new Set(manual.map(f=>f.kind))]){const list=features.filter(f=>f.kind===kind);if(list.length>1){for(const f of list){f.reviewGroup='showcase-'+kind;f.reviewGroupName=kind}stats();await wait(500)}}
- scene('Completed survey · report preview','Live measurement schedule and annotated map. Demonstration only.');cursor=null;paint();stats();progress.value=1;await wait(15000*speed);
+ scene('Completed survey · client report','The finished TALOS report brings together the annotated map, reconciliation and measurement schedules.');cursor=null;paint();stats();progress.value=1;await wait(2500);
+ const reportFrame=el('iframe','',root);reportFrame.title='Demonstration survey report';reportFrame.style.cssText='flex:1;min-height:0;width:100%;border:0;border-radius:10px;background:white';body.style.display='none';root.insertBefore(reportFrame,footer);
+ try{const d=reportFrame.contentDocument;d.open();d.write('<!doctype html><html><head></head><body></body></html>');d.close();await buildSurveyReport(d);await Promise.all([...d.images].map(img=>img.decode().catch(()=>{})));await wait(3500);
+ let position=0;while(position<Math.max(0,d.documentElement.scrollHeight-reportFrame.clientHeight)){await wait(100);position+=5;reportFrame.contentWindow.scrollTo(0,position)}await wait(15000*speed);
+ }finally{reportFrame.remove();body.style.display='flex'}
  }catch(e){if(e!=='restart')throw e}}
  }catch(e){heading.textContent='Showcase unavailable';desc.textContent=String(e.message||e);side.textContent='Exit and retry once the matching public demonstration package is available.'}
 };
