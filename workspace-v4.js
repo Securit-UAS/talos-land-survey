@@ -2243,13 +2243,13 @@ if(academyMode){
 .academy #academy-lessons{padding:24px 32px;background:#13243a;border-bottom:1px solid #365572}.academy #academy-lessons h1{font-size:30px;margin:16px 0 8px}.academy #academy-lessons .academy-explanation{font-size:18px;max-width:900px;line-height:1.5;color:#cbd5e1}.academy #academy-lessons .academy-task{font-size:19px;background:#182c45;padding:16px;border-left:4px solid #519df1;border-radius:8px}.academy #academy-lessons button{font-size:16px;padding:12px 20px;margin:8px 8px 0 0}
 .academy #academy-lessons span,.academy #academy-lessons progress{margin-left:10px}
 .academy #academy-lessons p{margin:6px 0}
-.academy .academy-target{outline:2px solid #75eaff;outline-offset:-3px}
+.academy .academy-target{outline:2px solid #ffe000;outline-offset:-3px}
 .academy .academy-blocked{opacity:.32!important;cursor:not-allowed!important}
-#academy-coach-ring{position:fixed;z-index:9999;pointer-events:none;filter:drop-shadow(0 0 7px #75eaff)}
-#academy-coach-ring[hidden]{display:none}#academy-coach-ring svg{width:100%;height:100%;overflow:visible}#academy-coach-ring ellipse{fill:none;stroke:#75eaff;stroke-width:2;vector-effect:non-scaling-stroke;stroke-dasharray:100;stroke-dashoffset:0}
+#academy-coach-ring{position:fixed;z-index:9999;pointer-events:none;filter:drop-shadow(0 0 7px #ffe000)}
+#academy-coach-ring[hidden]{display:none}#academy-coach-ring svg{width:100%;height:100%;overflow:visible}#academy-coach-ring ellipse{fill:none;stroke:#ffe000;stroke-width:2;vector-effect:non-scaling-stroke;stroke-dasharray:100;stroke-dashoffset:0}
 #academy-coach-ring.coach-draw ellipse{animation:coach-draw .65s ease-out,coach-pulse 1.5s .65s infinite}
-.academy-dialog-ring{outline:3px solid #75eaff!important;outline-offset:5px;animation:coach-pulse 1.5s infinite}
-@keyframes coach-draw{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}@keyframes coach-pulse{50%{opacity:.55;filter:drop-shadow(0 0 10px #75eaff)}}
+.academy-dialog-ring{outline:3px solid #ffe000!important;outline-offset:5px;animation:coach-pulse 1.5s infinite}
+@keyframes coach-draw{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}@keyframes coach-pulse{50%{opacity:.55;filter:drop-shadow(0 0 10px #ffe000)}}
 @media(prefers-reduced-motion:reduce){#academy-coach-ring ellipse,.academy-dialog-ring{animation:none!important}}
 .academy input[type=file],.academy label:has(input[type=file]),.academy button[data-action=save]{display:none!important}
 `;
@@ -2262,7 +2262,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.1 Beta — Guided Training';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.1a Beta — Guided Training';
 setSurveyDetails();
 savedState = projectState();
 schedule();
