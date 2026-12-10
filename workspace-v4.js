@@ -2346,7 +2346,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.11.2 Beta';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.11.3 Beta';
 setSurveyDetails();
 savedState = projectState();
 schedule();
@@ -2400,7 +2400,7 @@ window.startTalosShowcase=async function(){
  try{tile=await readSourceWindow(activeMapImage,sourceBounds(map,mapFrame(map,frame,{angle})),4096)}catch{}
  for(let i=0;i<manual.length;i++){const f=manual[i];scene('Measure · '+f.kind,'Trace the feature using the saved survey geometry.');await trace(f);progress.value=.15+.55*(i+1)/manual.length}
  scene('Reconcile remaining land','Identify gaps and review their classification. Replaying saved gap geometry.');stats();paint();await wait(3500);for(const f of gaps){features.push(clone(f))}stats();paint();progress.value=.8;await wait(3000);
- scene('Group related measurements','Organise matching features while retaining their original classifications.');for(const kind of [...new Set(manual.map(f=>f.kind))]){const list=features.filter(f=>f.kind===kind);if(list.length>1){for(const f of list){f.reviewGroup='showcase-'+kind;f.reviewGroupName=kind}stats();await wait(500)}}
+ for(const kind of [...new Set(features.filter(f=>!boundaryKinds.has(f.kind)).map(f=>f.kind))]){const list=features.filter(f=>f.kind===kind);scene('Group · '+kind,'Select all '+list.length+' matching features and retain their original classification.');stats();el('h2','Selected · '+list.length+' features',side);for(const f of list)el('p','✓ '+featureId(f)+' · '+measured(f),side);paint();const c=map.getContext('2d'),projection=mapFrame(map,frame,{angle});for(const f of list){c.beginPath();f.points.forEach((p,i)=>{const [x,y]=orientedPixel(...pixel(p),angle);const a=x*projection.ratio+projection.x,b=y*projection.ratio+projection.y;i?c.lineTo(a,b):c.moveTo(a,b)});if(f.type==='area')c.closePath();c.strokeStyle='#ffe000';c.lineWidth=3;c.stroke()}await wait(2200);for(const f of list){f.reviewGroup='showcase-'+kind;f.reviewGroupName=kind}stats();paint();el('h2','Completed groups',side);for(const members of measurementGroups(features).values())el('p','▸ '+members[0].reviewGroupName+' · '+members.length+' features · '+formatTotals(groupMeasurements(members,measure)),side);await wait(1800)}
  scene('Completed survey · client report','The finished TALOS report brings together the annotated map, reconciliation and measurement schedules.');cursor=null;paint();stats();progress.value=1;await wait(2500);
  const reportFrame=el('iframe','',root);reportFrame.title='Demonstration survey report';reportFrame.style.cssText='flex:1;min-height:0;width:100%;border:0;border-radius:10px;background:white';root.insertBefore(reportFrame,footer);
  try{
