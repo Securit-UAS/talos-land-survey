@@ -15,13 +15,14 @@ const btn=(parent,label,fn)=>{let b=el('button',label,parent);b.type='button';b.
 const css=el('style','',document.head);css.textContent='dialog{background:#102030;color:#edf6ff;border:1px solid #50657e;border-radius:12px;padding:24px;width:min(560px,92vw)}dialog::backdrop{background:#000b}#ready{float:right;padding:10px;border-radius:6px;font-weight:bold}#properties{padding:10px;border:1px solid #50657e;border-radius:8px}#mapTools button.active{background:#26759b}#mapReadout{bottom:90px}#packageSummary{white-space:pre-wrap} @media print{#ready,#mapReadout,dialog{display:none!important}}';
 const ready=el('span','Not set',document.querySelector('header'));ready.id='ready';ready.style.position='absolute';ready.style.right='24px';ready.style.top='18px';
 const aside=document.querySelector('aside'),advanced=el('details','',aside);el('summary','Advanced / survey QA',advanced);advanced.append(panel,control,$('status'));const packageSummary=el('p','No package loaded',advanced);packageSummary.id='packageSummary';
+let boundaryShade=60;
 const modal=el('dialog','',document.body);el('h2','Open a land survey',modal);el('p','Choose the folder supplied by the survey team. Include the GeoTIFF, matching TFW, Emlid CSV and DroneDeploy PDF. To resume, include your saved TALOS project.',modal);
 const folder=el('input','',modal);folder.type='file';folder.multiple=true;folder.setAttribute('webkitdirectory','');const message=el('p','Select a survey folder to begin.',modal);btn(modal,'Close / manual import',()=>modal.close());const open=btn(aside,'Open survey folder / resume',()=>{folder.value='';modal.showModal()});aside.prepend(open);
 const properties=el('section','',aside);properties.id='properties';aside.prepend(properties);
 const snapshot=()=>JSON.stringify({features,hiddenKinds:[...hiddenKinds],verification});
 const projectState=()=>JSON.stringify({
   geometry:snapshot(), gcps, site:$('site').value, operator:$('operator').value,
-  date:$('date').value, details:readSurveyDetails()
+  date:$('date').value, details:readSurveyDetails(),boundaryShade
 });
 const hasChanges=()=>!!boundaryEdit||!!draft.length||projectState()!==savedState;
 const allowReplace=()=>!hasChanges()||confirm('Replace the current survey and discard unsaved changes?');
@@ -136,6 +137,7 @@ async function importControl(file){
 }
 async function importPackage({manifest,project,...incoming},training){
   message.textContent='Loading map…';
+  boundaryShade=60;
   const previousMap=meta;
   assign('tiff',incoming.tiff);
   await $('tiff').onchange();
@@ -181,9 +183,7 @@ async function importPackage({manifest,project,...incoming},training){
   applyReportDetails();
   if(readSurveyDetails().captureDate)$('date').value=readSurveyDetails().captureDate;
   savedState=projectState();
-  if(project&&confirm('Resume saved project?')){
-    try{await resume(project)}catch(error){qa.resume=error.message;alert(error.message)}
-  }
+  if(!training)await chooseSession(project);
   controls();readiness();schedule();draw();modal.close();
 }
 folder.onchange=async()=>{
@@ -223,7 +223,7 @@ const oldFinish=finish;finish=function(){if(!meta||qa.conflict)return;const type
   if(!['area','line','point'].includes(type)||!validPoints(draft,type))return;
   if(type==='area'&&!validRing(draft)){showHint('Use at least three distinct vertices. Check that polygon edges do not cross.');return}
   if(type==='area'&&samePoint(draft[0],draft.at(-1)))draft.pop();remember();oldFinish();selected=features.length-1;mode('edit');selected=features.length-1;draw();props()};$('finish').onclick=finish;
-$('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),verification:{schema:1,observations:verification},loupe:loupeSettings,view:{scale,ox,oy,mapAngle,viewportPrepared,width:canvas.width,height:canvas.height}},null,2)],{type:'application/json'}))};
+$('save').onclick=()=>{if(!meta||!fingerprint||qa.conflict)return alert('Load a verified GeoTIFF and resolve any alignment conflict first.');download(($('site').value||'survey').replace(/[^\w -]/g,'_')+'.talos.json',new Blob([JSON.stringify({version:3,fingerprint,meta,features,gcps,hiddenKinds:[...hiddenKinds],site:$('site').value,operator:$('operator').value,date:$('date').value,details:readSurveyDetails(),verification:{schema:1,observations:verification},loupe:loupeSettings,boundaryShade,view:{scale,ox,oy,mapAngle,viewportPrepared,width:canvas.width,height:canvas.height}},null,2)],{type:'application/json'}))};
 async function resume(file){let p=JSON.parse(await file.text());if(qa.conflict||p.version!==3||!fingerprint||p.fingerprint!==fingerprint)throw Error('Saved project does not match this survey package');if(p.hiddenKinds!==undefined&&(!Array.isArray(p.hiddenKinds)||!p.hiddenKinds.every(k=>typeof k==='string')))throw Error('Invalid project layers');if(!Array.isArray(p.features)||!p.features.every(f=>f&&['area','line','point'].includes(f.type)&&typeof f.kind==='string'&&/^#[0-9a-f]{6}$/i.test(f.color)&&validFeature(f)&&validHolePlacement(f)))throw Error('Invalid project geometry');
   if(!Array.isArray(p.gcps)||!p.gcps.every(g=>g&&typeof g.id==='string'&&validPoints([g.p],'point')))throw Error('Invalid project control points');
   const observations=p.verification?.observations;
@@ -235,6 +235,7 @@ async function resume(file){let p=JSON.parse(await file.text());if(qa.conflict||
   if(p.details?.type==='training'||observations?.decision?.outcome===skippedTraining)qa.training='Training project; independent validation not supplied';
   verification=observations || emptyVerification();
   if(p.loupe)changeLoupe(p.loupe);
+  boundaryShade=Number.isFinite(p.boundaryShade)?Math.max(0,Math.min(80,p.boundaryShade)):60;
   features=p.features; gcps=p.gcps; resetWorkspace();
   for(const kind of p.hiddenKinds||[])hiddenKinds.add(kind);
   for(let k of ['site','operator','date'])$(k).value=p[k]||'';setSurveyDetails(p.details);savedState=projectState();readiness();if(p.view&&[p.view.scale,p.view.ox,p.view.oy].every(Number.isFinite)&&p.view.scale>0){({scale,ox,oy}=p.view);mapAngle=Number.isFinite(p.view.mapAngle)?p.view.mapAngle:0;viewportPrepared=p.view.viewportPrepared===true;if(Number.isFinite(p.view.width))ox+=(canvas.width-p.view.width)/2;if(Number.isFinite(p.view.height))oy+=(canvas.height-p.view.height)/2}selected=-1;draft=[];schedule();draw();props();if(guided){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}}
@@ -632,7 +633,7 @@ function closePicker(){pickerList.hidden=true;pickerTitle.setAttribute('aria-exp
 function renderClasses(){results.replaceChildren();let q=search.value.toLowerCase().trim();let groups=Object.entries(classGroups).sort(([a],[b])=>a==='Most Common'?-1:b==='Most Common'?1:a.localeCompare(b));let covered=new Set(groups.flatMap(([,v])=>v));groups.push(['Additional classifications',kinds.filter(k=>!covered.has(k))]);groups.sort(([a],[b])=>a==='Most Common'?-1:b==='Most Common'?1:a.localeCompare(b));for(let [group,items] of groups){if(q&&group==='Most Common')continue;let matches=items.filter(k=>kinds.includes(k)&&k.toLowerCase().includes(q)).sort((a,b)=>a.localeCompare(b));if(!matches.length)continue;let h=el('h4',group,results);h.style.cssText='margin:10px 4px 4px;color:#9caec5';for(let k of matches){let b=btn(results,'',()=>{if(draft.length&&!confirm('Discard unfinished drawing and change classification?'))return;classSelect.value=k;classSelect.dispatchEvent(new Event('change',{bubbles:true}));mode(classGroups['Linear features'].includes(k)?'line':'area');pickerRefresh();closePicker()});b.type='button';b.style.cssText='display:flex;align-items:center;width:100%;text-align:left;margin:2px 0;white-space:normal';swatch(b,k);b.append(k)}}if(!results.childElementCount)el('p','No matching classifications.',results)}
 search.addEventListener('input',renderClasses);document.addEventListener('pointerdown',e=>{if(!picker.contains(e.target))closePicker()});picker.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pickerList.hidden){e.preventDefault();closePicker();pickerTitle.focus()}});classSelect.addEventListener('change',pickerRefresh);pickerRefresh();closePicker();
 const schedule43=schedule;schedule=function(){schedule43();for(let [i,tr] of [...$('rows').children].entries()){let f=features[i];if(f&&tr.cells[0]){tr.cells[0].replaceChildren();let dot=swatch(tr.cells[0],f.kind);dot.style.background=f.color||dot.style.background;tr.cells[0].append(f.name&&f.name!==f.kind?f.name+' · '+f.kind:f.kind)}}};
-btn(modal,'Load Demo Data',async()=>{
+const demoLaunch=btn(modal,'Load Demo Data',async()=>{
   if(busy||!allowReplace())return;
   busy=true;
   message.textContent='Loading public training dataset…';
@@ -1163,6 +1164,7 @@ function renderMap(target,list,{zoom=false,annotated=false,compass=false,frame,v
   const at=point=>orientedPixel(...pixel(point),angle).map((value,i)=>value*ratio+(i?y:x));
   paintRaster(c,raster,0,0,meta.w,meta.h,ratio,x,y,angle);
   if(tile)paintRaster(c,tile.image,tile.x,tile.y,tile.w,tile.h,ratio,x,y,angle);
+  shadeOutside(c,w,h,at);
   if (annotated && recon) for (const [key, color] of [['over','#ff334477'],['gaps','#fbbf2444'],['outside','#a855f777']]) {
     for (const rings of recon[key] || []) {
       c.beginPath();
@@ -1470,6 +1472,7 @@ guidedStyle.textContent+=`
 const drawWithOrientation=draw;
 draw=function(clean=false){
  drawWithOrientation(clean);updateOrientation();
+ if(meta&&!clean)shadeOutside(ctx,canvas.width,canvas.height,screen);
  if(!clean){drawGeometryEditor();queueLoupe()}
 };
 const loupeDefaults={enabled:true,magnification:8,corner:'top-right'};
@@ -2143,6 +2146,11 @@ function gapWorkspace(){
  route.onchange=rebuild;rebuild();d.showModal();
 }
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
+function shadeOutside(c,w,h,at){
+ const bounds=operationalBoundaries();if(!boundaryShade||!bounds.length)return;
+ let union;try{union=polygonClipping.union(...bounds.map(f=>featureRings(f).map(r=>[...r,r[0]])))}catch{return}
+ c.save();c.beginPath();c.rect(0,0,w,h);for(const polygon of union)for(const ring of polygon){ring.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.closePath()}c.fillStyle='rgba(8,17,30,'+boundaryShade/100+')';c.fill('evenodd');c.restore();
+}
 let academyReport=false,academyMerged=false,academyLoop=()=>{};
 function refreshAcademy(){academyLoop()}
 if(academyMode){
@@ -2151,7 +2159,8 @@ if(academyMode){
  el('strong','TALOS Training Academy · Practice only',academy);
  const position=el('span','',academy);
  const progress=el('progress','',academy);progress.max=6;progress.setAttribute('aria-label','Lessons completed');
- const guidance=el('p','',academy);
+ const lessonTitle=el('h1','',academy);const explanation=el('p','',academy);explanation.className='academy-explanation';
+ const guidance=el('p','',academy);guidance.className='academy-task';
  const hint=el('details','',academy);el('summary','Show hint',hint);const hintText=el('p','',hint);
  const lessonSteps=[0,5,1,2,3,4];
  const tasks=[
@@ -2162,6 +2171,7 @@ if(academyMode){
   ['Review and Group','Create two compatible groups, then select and merge them.','Expand a group to add or remove individual measurements. Check the summed areas against classification coverage.'],
   ['Generate Report','Generate a PDF report and inspect its training notice and measurement schedules.','Review grouped and individual totals and the reconciliation warnings before printing.']
  ];
+ const explanations=['A land survey is a map of a property and the things on it. We use a photograph taken from above that has been matched to real-world coordinates, so we can measure land accurately.','Before trusting the measurements, we compare visible reference markers with known positions. This helps us spot problems with the photograph.','The operational boundary tells TALOS which land belongs in this survey. Everything outside it is outside our scope.','We draw shapes around things such as car parks, buildings and grass. TALOS calculates their size and records what they are used for.','Groups help us organise measurements into useful categories for a client. Grouping does not change the original shapes or their measurements.','A report brings the map and measurements together so another person can understand and check our work.'];
  let lesson=0;
  function completed(){
   return [!!meta,!!verification.decision,hasBoundary(),
@@ -2182,7 +2192,7 @@ if(academyMode){
   const status=completed(),[title,instruction,tip]=tasks[lesson];
   position.textContent=`Lesson ${lesson+1} of 6 · ${title} · ${status[lesson]?'Complete':'In progress'}`;
   progress.value=status.filter(Boolean).length;
-  guidance.textContent=instruction;hintText.textContent=tip;
+  lessonTitle.textContent=title;explanation.textContent=explanations[lesson];guidance.textContent='Your task: '+instruction;hintText.textContent=tip;
   previous.disabled=lesson===0;next.disabled=lesson===5||!status[lesson];
   stepButtons.forEach((button,i)=>button.classList.toggle('academy-target',i===lessonSteps[lesson]));
  }
@@ -2190,7 +2200,7 @@ if(academyMode){
  for(const id of ['tiff','project','csv','tfw'])$(id).disabled=true;
  folder.disabled=true;modeSwitch.hidden=true;
  guidedStyle.textContent+=`
-.academy #academy-lessons{padding:12px 20px;background:#13243a;border-bottom:1px solid #365572}
+.academy #academy-lessons{padding:24px 32px;background:#13243a;border-bottom:1px solid #365572}.academy #academy-lessons h1{font-size:30px;margin:16px 0 8px}.academy #academy-lessons .academy-explanation{font-size:18px;max-width:900px;line-height:1.5;color:#cbd5e1}.academy #academy-lessons .academy-task{font-size:19px;background:#182c45;padding:16px;border-left:4px solid #519df1;border-radius:8px}.academy #academy-lessons button{font-size:16px;padding:12px 20px;margin:8px 8px 0 0}
 .academy #academy-lessons span,.academy #academy-lessons progress{margin-left:10px}
 .academy #academy-lessons p{margin:6px 0}
 .academy .academy-target{outline:2px solid #75eaff;outline-offset:-3px}
@@ -2205,11 +2215,35 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.9.1 Beta — Human Acceptance Testing';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.0 Beta — Operator Experience';
 setSurveyDetails();
 savedState = projectState();
 schedule();
 props();
 readiness();
-if(!academyMode)modal.showModal();
+const experienceStyle=el('style','',document.head);experienceStyle.textContent=`
+.talos-entry{width:min(620px,92vw);max-height:90vh;overflow:auto;padding:32px;background:#091320;color:#ecf4ff;border:1px solid #2b405b;border-radius:18px;box-shadow:0 20px 80px #0009}.talos-entry::backdrop{background:#030912cc}.talos-entry h1{font-size:32px;margin:12px 0}.talos-entry p{color:#9caec5;font-size:16px;line-height:1.5}.talos-entry .entry-card{display:flex;align-items:center;text-align:left;width:100%;gap:20px;background:#13243a;border:1px solid #2b405b;border-radius:12px;padding:20px;margin:12px 0;color:#ecf4ff;white-space:normal}.talos-entry .entry-card:hover{border-color:var(--accent);background:#182c45}.entry-card strong{display:block;font-size:21px;margin-bottom:5px}.entry-card small{display:block;font-size:15px;color:#9caec5;line-height:1.4}.entry-icon{font-size:32px;color:var(--accent);min-width:40px;text-align:center}.entry-arrow{margin-left:auto;color:var(--accent);font-size:24px}.entry-brand{text-align:center;font-size:36px;font-weight:800;letter-spacing:4px}.entry-brand span{display:block;font-size:18px;color:#519df1;letter-spacing:3px}.entry-brand small{display:block;font-size:10px;color:#9caec5;letter-spacing:1px;margin-top:8px}
+`;
+function entryCard(parent,icon,title,description,color,action){const b=btn(parent,'',action);b.className='entry-card';b.style.setProperty('--accent',color);el('span',icon,b).className='entry-icon';const copy=el('div','',b);el('strong',title,copy);el('small',description,copy);el('span','›',b).className='entry-arrow';return b}
+function chooseSession(project){return new Promise(resolve=>{
+ const d=el('dialog','',document.body);d.className='talos-entry';el('h1','Survey package loaded',d);el('p',$('site').value+' · '+(qa.conflict?'Alignment conflict — review required':'Source files imported'),d);el('h2','Are you continuing previous work?',d);
+ const done=()=>{d.close();d.remove();resolve()};
+ const input=el('input','',d);input.type='file';input.accept='.json';input.hidden=true;
+ const load=async file=>{try{await resume(file);done()}catch(e){error.textContent=e.message;input.value=''}};
+ entryCard(d,'↶','Resume a saved session','Restore your previous verification, measurements and groups.','#519df1',()=>project?load(project):input.click());
+ input.onchange=()=>{if(input.files[0])load(input.files[0])};
+ if(project)btn(d,'Choose a different saved session',()=>input.click());
+ entryCard(d,'＋','Start a new survey','Begin with survey verification and a clean workspace.','#4ade80',done);
+ const error=el('p','',d);error.setAttribute('role','alert');d.addEventListener('cancel',e=>e.preventDefault());d.showModal();
+})}
+const maskControl=el('label','Outside boundary shading ',orientation);const shadeInput=el('input','',maskControl);shadeInput.type='range';shadeInput.min=0;shadeInput.max=80;shadeInput.value=boundaryShade;shadeInput.setAttribute('aria-label','Outside boundary shading percentage');shadeInput.oninput=()=>{boundaryShade=Number(shadeInput.value);draw();if(!review.hidden)drawReview()};
+if(!academyMode){
+ const welcome=el('dialog','',document.body);welcome.className='talos-entry';
+ const brand=el('div','TALOS',welcome);brand.className='entry-brand';el('span','LAND SURVEY',brand);el('small','SECURIT GROUP · AERIAL INTELLIGENCE',brand);
+ el('h1','Welcome to your survey workspace',welcome);el('p','How would you like to get started?',welcome);
+ entryCard(welcome,'▣','Load a project','Import a survey package and begin or resume operational survey work.','#519df1',()=>{welcome.close();modal.showModal();folder.click()});
+ entryCard(welcome,'◇','Demo Mode','Explore TALOS with a preloaded demonstration survey. Experiment freely.','#4ade80',()=>{welcome.close();modal.showModal();demoLaunch.click()});
+ entryCard(welcome,'✦','Training Mode','Learn how to complete a land survey, one step at a time. No experience required.','#fbbf24',()=>{window.open(location.pathname+'?mode=academy','_blank','noopener')});
+ welcome.showModal();
+}
 })();
