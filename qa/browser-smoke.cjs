@@ -313,7 +313,7 @@ async function run() {
     demo.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text());});
     await demo.setViewportSize({width:1280,height:800});
     await demo.goto(url);
-    await demo.getByRole('button',{name:/Demo Mode/}).click();
+    await demo.getByRole('button',{name:/Demo.*Explore and practise/}).click();
     await demo.locator('dialog[open]').waitFor({state:'hidden',timeout:25000});
     assert.match(await demo.locator('#ready').innerText(),/TRAINING DATA/);
     assert.match(await demo.locator('#packageSummary').textContent(),/capture: Nov 06, 2026|capture: \w+ \d+, \d{4}/);
@@ -343,7 +343,7 @@ async function run() {
         headers:{'Access-Control-Allow-Origin':'*'}});
     });
     await demo.reload();
-    await demo.getByRole('button',{name:/Demo Mode/}).click();
+    await demo.getByRole('button',{name:/Demo.*Explore and practise/}).click();
     await demo.locator('dialog[open]').waitFor({state:'hidden',timeout:25000});
     assert.match(await demo.locator('#packageSummary').textContent(),/tfw: Not supplied/);
     assert.match(await demo.locator('#packageSummary').textContent(),/control: No control supplied/);

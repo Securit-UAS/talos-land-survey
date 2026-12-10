@@ -17,7 +17,7 @@ async function run(){
   const entries=(await fs.readdir(demo)).map(name=>({name,type:'file'}));
   await page.route(u=>u.pathname.endsWith('/contents/demo'),r=>r.fulfill({json:entries,headers:{'Access-Control-Allow-Origin':'*'}}));
   await page.goto(url);
-  await page.getByRole('button',{name:/Demo Mode/}).click();
+  await page.getByRole('button',{name:/Demo.*Explore and practise/}).click();
   await button('Open Survey Verification').click();
   await page.locator('#verification-wizard').waitFor();
   await page.getByRole('heading',{name:/Marker 1 of 8/}).waitFor();
@@ -147,7 +147,7 @@ async function run(){
   await report.getByText('Validation skipped — Training dataset only',{exact:false}).last().waitFor();
   const local=await context.newPage();
   await local.goto(url);
-  await local.getByRole('button',{name:/Load a project/}).click({noWaitAfter:true});
+  await local.getByRole('button',{name:/Load \/ New GIS Project/}).click({noWaitAfter:true});
   await local.locator('input[webkitdirectory]').setInputFiles(demo);
   await local.getByRole('button',{name:/Start a new survey/}).click();
   await local.getByRole('button',{name:'Open Survey Verification',exact:true}).click();

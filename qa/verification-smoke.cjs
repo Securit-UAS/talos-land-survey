@@ -11,7 +11,7 @@ async function run() {
     page.on('pageerror',error=>errors.push(error.message));
     const button = name=>page.getByRole('button',{name,exact:true});
     await page.goto(process.env.TALOS_URL || 'http://127.0.0.1:8768/');
-    await page.getByRole('button',{name:/Demo Mode/}).click();
+    await page.getByRole('button',{name:/Demo.*Explore and practise/}).click();
     await button('Open Survey Verification').click();
     await page.getByRole('heading',{name:'No survey markers were imported'}).waitFor({timeout:8000}).catch(async error=>{
       console.error(await page.locator('dialog[open]').allTextContents(),errors);
@@ -72,7 +72,7 @@ async function run() {
       }));
       await hosted.goto(process.env.TALOS_URL || 'http://127.0.0.1:8768/');
       const load=hosted.getByRole('button',{name:'Load Demo Data'});
-      await hosted.getByRole('button',{name:/Demo Mode/}).click();
+      await hosted.getByRole('button',{name:/Demo.*Explore and practise/}).click();
       await hosted.getByText(/Multiple GeoTIFF files/).waitFor();
       ambiguous=false;
       await load.click();
@@ -83,7 +83,7 @@ async function run() {
       await hosted.getByText(/3 imported ·/).last().waitFor();
       await hosted.getByText(/Imported · Survey team must confirm/).last().waitFor();
       await hosted.getByRole('dialog').getByText('TRAINING DATA — NOT FOR COMMERCIAL USE',{exact:true}).waitFor();
-      await survey.getByRole('button',{name:/Load a project/}).click();
+      await survey.getByRole('button',{name:/Load \/ New GIS Project/}).click();
       await survey.locator('input[webkitdirectory]').setInputFiles(fixture);
       await survey.getByRole('button',{name:/Start a new survey/}).click();
       await click('Open Survey Verification');

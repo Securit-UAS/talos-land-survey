@@ -12,7 +12,7 @@ const {chromium}=require(process.env.TALOS_PLAYWRIGHT||'playwright');
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const btn=name=>page.getByRole('button',{name,exact:true});
   await page.goto(process.env.TALOS_URL||'http://127.0.0.1:8768/');
-  await page.getByRole('button',{name:/Load a project/}).click();
+  await page.getByRole('button',{name:/Load \/ New GIS Project/}).click();
   await page.locator('input[webkitdirectory]').setInputFiles(dir);
   await page.getByRole('button',{name:/Start a new survey/}).click();
   await page.locator('dialog[open]').waitFor({state:'hidden'});
