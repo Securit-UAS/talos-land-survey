@@ -1751,7 +1751,8 @@ function openVerificationWizard(){
  let generation=0,dirty=false;
  function observation(g){return verification.alignment.find(row=>row.id===g.id)}
  function edit(){dirty=true}
- operator.oninput=edit;
+ operator.required=true;operator.classList.add('verification-required');operator.oninput=()=>{edit();operator.classList.toggle('missing-required',!operator.value.trim())};operator.classList.toggle('missing-required',!operator.value.trim());
+ function requireField(input){input.classList.add('missing-required');input.classList.remove('required-flash');void input.offsetWidth;input.classList.add('required-flash');input.focus();}
  function close(){if(!dirty||confirm('Discard the unconfirmed changes to this step?'))d.close()}
  btn(d,'Close wizard',close);
  d.addEventListener('cancel',event=>{event.preventDefault();close()});
@@ -1778,7 +1779,7 @@ function openVerificationWizard(){
    decision.onchange=reason.oninput=edit;
    btn(body,'Confirm decision & continue',()=>{
     if(!decision.value||!reason.value.trim()||!operator.value.trim()){
-     feedback.textContent='Enter your name, decision and explanation.';return;
+     feedback.textContent='Enter your name, decision and explanation.';requireField(!operator.value.trim()?operator:!decision.value?decision:reason);return;
     }
     if(!markers.length&&decision.value!=='Verification unavailable'){
      feedback.textContent='Record verification as unavailable when there are no markers.';return;
@@ -1825,7 +1826,7 @@ function openVerificationWizard(){
   view.setAttribute('aria-label','Interactive survey marker overlay');
   const tools=el('div','',body),live=el('p','',body);
   tools.className='verification-tools';
-  const settings=el('details','',body);el('summary','Reference dimensions and notes',settings);
+  const settings=el('details','',body);settings.open=false;el('summary','Reference dimensions and notes',settings);
   const notes=labelled(settings,'Marker notes');notes.value=prior?.notes||'';notes.oninput=edit;
   observationInput.value=notes.value;
   observationInput.oninput=()=>{notes.value=observationInput.value;edit()};
@@ -1910,7 +1911,7 @@ function openVerificationWizard(){
   btn(actions,'Confirm & Next',()=>advance(false)).dataset.next='';
   function advance(skip){
    if(!operator.value.trim()||(!skip&&!status)|| (skip&&!notes.value.trim())){
-    settings.open=true;feedback.textContent=skip?'Enter your name and a skip reason in Marker notes.':'Enter your name and choose an alignment observationInput.';return;
+    if(!operator.value.trim())requireField(operator);else if(skip&&!notes.value.trim()){settings.open=true;requireField(notes)}feedback.textContent=skip?'Enter your name and a skip reason.':'Enter your name and choose an alignment observation.';return;
    }
    if(!skip&&!crop&&status!=='Target not identifiable'){feedback.textContent='Wait for the preview or skip with a reason.';return}
    const dimensions=!skip&&crop&&measure.checked&&status!=='Target not identifiable';
@@ -2173,9 +2174,14 @@ if(academyMode){
  ];
  const explanations=['A land survey is a map of a property and the things on it. We use a photograph taken from above that has been matched to real-world coordinates, so we can measure land accurately.','Before trusting the measurements, we compare visible reference markers with known positions. This helps us spot problems with the photograph.','The operational boundary tells TALOS which land belongs in this survey. Everything outside it is outside our scope.','We draw shapes around things such as car parks, buildings and grass. TALOS calculates their size and records what they are used for.','Groups help us organise measurements into useful categories for a client. Grouping does not change the original shapes or their measurements.','A report brings the map and measurements together so another person can understand and check our work.'];
  let lesson=0;
+ const practiceAreas=()=>features.filter(f=>f.type==='area'&&!boundaryKinds.has(f.kind));
+ const buildingAreas=()=>practiceAreas().filter(f=>/^(Main building footprint|Building footprint)$/.test(f.kind));
+ const parkingAreas=()=>practiceAreas().filter(f=>f.kind==='Car parking');
+ const practiceKind=()=>buildingAreas().length<2?'Building footprint':'Car parking';
+ const practiceText=()=>buildingAreas().length<2?'Select Building footprint and trace '+(buildingAreas().length?'a second separate building':'the outline of the main building')+'. Click your starting point to finish.':'Select Car parking and outline '+(parkingAreas().length?'another separate parking block':'a complete group of parking bays')+'. Do not draw individual bays. A path or grass strip separates parking blocks; draw each block separately.';
  function completed(){
   return [!!meta,!!verification.decision,hasBoundary(),
-   features.filter(f=>!boundaryKinds.has(f.kind)&&f.type==='area').length>=4,
+   buildingAreas().length>=2&&parkingAreas().length>=2,
    academyMerged,academyReport];
  }
  function navigate(index){
@@ -2192,7 +2198,7 @@ if(academyMode){
   const status=completed(),[title,instruction,tip]=tasks[lesson];
   position.textContent=`Lesson ${lesson+1} of 6 · ${title} · ${status[lesson]?'Complete':'In progress'}`;
   progress.value=status.filter(Boolean).length;
-  lessonTitle.textContent=title;explanation.textContent=explanations[lesson];guidance.textContent='Your task: '+instruction;hintText.textContent=tip;
+  lessonTitle.textContent=title;explanation.textContent=explanations[lesson];guidance.textContent='Your task: '+(lesson===3?practiceText():lesson===4?groupPracticeText():instruction);hintText.textContent=tip;
   previous.disabled=lesson===0;next.disabled=lesson===5||!status[lesson];
   stepButtons.forEach((button,i)=>button.classList.toggle('academy-target',i===lessonSteps[lesson]));
  }
@@ -2203,18 +2209,20 @@ if(academyMode){
  let coachTarget=null,coachAllowed=[],coachPhase='';
  const shown=n=>!!n&&n.getClientRects().length>0&&!n.closest('[hidden]')&&!n.disabled;
  const buttonIn=(root,re)=>[...root.querySelectorAll('button')].find(b=>shown(b)&&re.test(b.textContent.trim()));
+ function groupPracticeText(){const groups=new Set(practiceAreas().map(f=>f.reviewGroup).filter(Boolean));return groups.size<2?'Select '+(groups.size?'Car parking':'Building footprint')+' in the classification selector. Check the highlighted shapes, then click Group selected.':'Select both group rows using their tick boxes, then click Merge selected groups.'}
  function coach(){
   const dialog=[...document.querySelectorAll('dialog[open]')].at(-1);
   const status=completed();let target=null,allowed=[];
+  if(lesson===3||lesson===4)guidance.textContent='Your task: '+(lesson===3?practiceText():groupPracticeText());
   if(dialog){
    if(dialog===modal){target=demoLaunch;allowed=[demoLaunch]}
-   else {allowed=[dialog];target=buttonIn(dialog,/Confirm & Next|Confirm decision & continue/)}
+   else {allowed=[dialog];const name=dialog.querySelector('input[aria-label="Operator"]');target=name&&!name.value.trim()?name:buttonIn(dialog,/Confirm & Next|Confirm decision & continue/)}
   }else if(status[lesson]&&lesson<5){target=next;allowed=[next]}
   else if(lesson===0){target=buttonIn(guidedActions,/Open survey|Load survey|Open demo/i);allowed=[target,open]}
   else if(lesson===1){target=buttonIn(guidedActions,/Open Survey Verification/);allowed=[target]}
   else if(lesson===2){target=canvas;allowed=[canvas,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Move map|Draw area|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing/)]}
-  else if(lesson===3){target=draft.length?canvas:classSelect;allowed=[canvas,picker,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Redo|Move map|Draw area|Trace boundary|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing|Fill gaps/)]}
-  else if(lesson===4){target=reviewChosen().length>=2?groupSelected:classFilter;allowed=[reviewTable,reviewCanvas,classFilter,groupName,groupSelected,reviewUndo,reviewRedo]}
+  else if(lesson===3){target=draft.length||classSelect.value===practiceKind()||(practiceKind()==='Building footprint'&&classSelect.value==='Main building footprint')?canvas:classSelect;allowed=[canvas,picker,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Redo|Move map|Draw area|Trace boundary|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing|Fill gaps/)]}
+  else if(lesson===4){const groups=new Set(practiceAreas().map(f=>f.reviewGroup).filter(Boolean));const chosen=reviewChosen();target=chosen.length>=2&&!groupSelected.disabled?groupSelected:groups.size>=2?reviewTable:classFilter;allowed=[reviewTable,reviewCanvas,classFilter,groupName,groupSelected,reviewUndo,reviewRedo]}
   else if(lesson===5&&!status[5]){target=buttonIn(guidedActions,/Generate PDF report/);allowed=[target]}
   coachAllowed=[...allowed,previous,hint,...[...academy.querySelectorAll('button')].filter(b=>b.textContent==='Reset training')].filter(Boolean);
   const scope=dialog||document.body;
@@ -2271,13 +2279,15 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.1c Beta — Guided Training';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.2 Beta — Guided Training';
 setSurveyDetails();
 savedState = projectState();
 schedule();
 props();
 readiness();
 const experienceStyle=el('style','',document.head);experienceStyle.textContent=`
+.missing-required{border:2px solid #ef4444!important;box-shadow:0 0 0 2px #ef444433}.required-flash{animation:required-flash .3s ease-in-out 4}@keyframes required-flash{50%{box-shadow:0 0 0 5px #ef4444;background:#54232b}}@media(prefers-reduced-motion:reduce){.required-flash{animation:none}}
+
 .talos-entry{width:min(620px,92vw);max-height:90vh;overflow:auto;padding:32px;background:#091320;color:#ecf4ff;border:1px solid #2b405b;border-radius:18px;box-shadow:0 20px 80px #0009}.talos-entry::backdrop{background:#030912cc}.talos-entry h1{font-size:32px;margin:12px 0}.talos-entry p{color:#9caec5;font-size:16px;line-height:1.5}.talos-entry .entry-card{display:flex;align-items:center;text-align:left;width:100%;gap:20px;background:#13243a;border:1px solid #2b405b;border-radius:12px;padding:20px;margin:12px 0;color:#ecf4ff;white-space:normal}.talos-entry .entry-card:hover{border-color:var(--accent);background:#182c45}.entry-card strong{display:block;font-size:21px;margin-bottom:5px}.entry-card small{display:block;font-size:15px;color:#9caec5;line-height:1.4}.entry-icon{font-size:32px;color:var(--accent);min-width:40px;text-align:center}.entry-arrow{margin-left:auto;color:var(--accent);font-size:24px}.entry-brand{text-align:center;font-size:36px;font-weight:800;letter-spacing:4px}.entry-brand span{display:block;font-size:18px;color:#519df1;letter-spacing:3px}.entry-brand small{display:block;font-size:10px;color:#9caec5;letter-spacing:1px;margin-top:8px}
 `;
 function entryCard(parent,icon,title,description,color,action){const b=btn(parent,'',action);b.className='entry-card';b.style.setProperty('--accent',color);el('span',icon,b).className='entry-icon';const copy=el('div','',b);el('strong',title,copy);el('small',description,copy);el('span','›',b).className='entry-arrow';return b}
