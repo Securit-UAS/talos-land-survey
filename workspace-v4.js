@@ -2196,7 +2196,47 @@ if(academyMode){
   previous.disabled=lesson===0;next.disabled=lesson===5||!status[lesson];
   stepButtons.forEach((button,i)=>button.classList.toggle('academy-target',i===lessonSteps[lesson]));
  }
- academyLoop=updateLesson;
+ // Training-only interaction gate. Never changes operational controls.
+ const coachRing=el('div','',document.body);coachRing.id='academy-coach-ring';coachRing.setAttribute('aria-hidden','true');
+ const coachSvg=document.createElementNS('http://www.w3.org/2000/svg','svg');coachSvg.setAttribute('viewBox','0 0 100 100');coachSvg.setAttribute('preserveAspectRatio','none');
+ const coachEllipse=document.createElementNS('http://www.w3.org/2000/svg','ellipse');for(const [k,v] of Object.entries({cx:50,cy:50,rx:47,ry:45,pathLength:100}))coachEllipse.setAttribute(k,v);coachSvg.append(coachEllipse);coachRing.append(coachSvg);
+ let coachTarget=null,coachAllowed=[],coachPhase='';
+ const shown=n=>!!n&&n.getClientRects().length>0&&!n.closest('[hidden]')&&!n.disabled;
+ const buttonIn=(root,re)=>[...root.querySelectorAll('button')].find(b=>shown(b)&&re.test(b.textContent.trim()));
+ function coach(){
+  const dialog=[...document.querySelectorAll('dialog[open]')].at(-1);
+  const status=completed();let target=null,allowed=[];
+  if(dialog){
+   if(dialog===modal){target=demoLaunch;allowed=[demoLaunch]}
+   else {allowed=[dialog];target=buttonIn(dialog,/Confirm & Next|Confirm decision & continue/)}
+  }else if(status[lesson]&&lesson<5){target=next;allowed=[next]}
+  else if(lesson===0){target=buttonIn(guidedActions,/Open survey/);allowed=[target]}
+  else if(lesson===1){target=buttonIn(guidedActions,/Open Survey Verification/);allowed=[target]}
+  else if(lesson===2){target=canvas;allowed=[canvas,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Move map|Draw area|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing/)]}
+  else if(lesson===3){target=draft.length?canvas:classSelect;allowed=[canvas,picker,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Redo|Move map|Draw area|Trace boundary|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing|Fill gaps/)]}
+  else if(lesson===4){target=reviewChosen().length>=2?groupSelected:classFilter;allowed=[reviewTable,reviewCanvas,classFilter,groupName,groupSelected,reviewUndo,reviewRedo]}
+  else if(lesson===5&&!status[5]){target=buttonIn(guidedActions,/Generate PDF report/);allowed=[target]}
+  coachAllowed=[...allowed,previous,hint,...[...academy.querySelectorAll('button')].filter(b=>b.textContent==='Reset training')].filter(Boolean);
+  const scope=dialog||document.body;
+  for(const n of document.querySelectorAll('button,input,select,textarea,a,summary')){
+   const blocked=scope.contains(n)&&!coachAllowed.some(a=>a===n||a.contains(n));
+   n.classList.toggle('academy-blocked',blocked);
+   if(blocked)n.setAttribute('aria-disabled','true');else if(n.classList.contains('academy-was-blocked'))n.removeAttribute('aria-disabled');
+   n.classList.toggle('academy-was-blocked',blocked);
+  }
+  if(!shown(target)){coachRing.hidden=true;coachTarget=null;return}
+  const rect=target.getBoundingClientRect();coachRing.hidden=false;
+  const pad=target===canvas?3:12;
+  Object.assign(coachRing.style,{left:(rect.left-pad)+'px',top:(rect.top-pad)+'px',width:(rect.width+2*pad)+'px',height:(rect.height+2*pad)+'px'});
+  // A dialog is in the browser top layer; use its own ring instead.
+  if(dialog){coachRing.hidden=true;target.classList.add('academy-dialog-ring')}
+  for(const n of document.querySelectorAll('.academy-dialog-ring'))if(n!==target||!dialog)n.classList.remove('academy-dialog-ring');
+  if(target!==coachTarget){coachTarget=target;coachRing.classList.remove('coach-draw');void coachRing.offsetWidth;coachRing.classList.add('coach-draw')}
+ }
+ function guard(e){const n=e.target.closest?.('button,input,select,textarea,a,summary,canvas');if(n&&!coachAllowed.some(a=>a===n||a.contains(n))){e.preventDefault();e.stopImmediatePropagation()}}
+ for(const type of ['click','pointerdown','pointerup','keydown','change'])document.addEventListener(type,guard,true);
+ setInterval(coach,180);
+ academyLoop=()=>{updateLesson();coach()};
  for(const id of ['tiff','project','csv','tfw'])$(id).disabled=true;
  folder.disabled=true;modeSwitch.hidden=true;
  guidedStyle.textContent+=`
@@ -2204,6 +2244,13 @@ if(academyMode){
 .academy #academy-lessons span,.academy #academy-lessons progress{margin-left:10px}
 .academy #academy-lessons p{margin:6px 0}
 .academy .academy-target{outline:2px solid #75eaff;outline-offset:-3px}
+.academy .academy-blocked{opacity:.32!important;cursor:not-allowed!important}
+#academy-coach-ring{position:fixed;z-index:9999;pointer-events:none;filter:drop-shadow(0 0 7px #75eaff)}
+#academy-coach-ring[hidden]{display:none}#academy-coach-ring svg{width:100%;height:100%;overflow:visible}#academy-coach-ring ellipse{fill:none;stroke:#75eaff;stroke-width:2;vector-effect:non-scaling-stroke;stroke-dasharray:100;stroke-dashoffset:0}
+#academy-coach-ring.coach-draw ellipse{animation:coach-draw .65s ease-out,coach-pulse 1.5s .65s infinite}
+.academy-dialog-ring{outline:3px solid #75eaff!important;outline-offset:5px;animation:coach-pulse 1.5s infinite}
+@keyframes coach-draw{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}@keyframes coach-pulse{50%{opacity:.55;filter:drop-shadow(0 0 10px #75eaff)}}
+@media(prefers-reduced-motion:reduce){#academy-coach-ring ellipse,.academy-dialog-ring{animation:none!important}}
 .academy input[type=file],.academy label:has(input[type=file]),.academy button[data-action=save]{display:none!important}
 `;
  const beforeAcademyRefresh=refreshGuided;
@@ -2215,7 +2262,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.0 Beta — Operator Experience';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.1 Beta — Guided Training';
 setSurveyDetails();
 savedState = projectState();
 schedule();
