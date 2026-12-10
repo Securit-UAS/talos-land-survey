@@ -2210,7 +2210,7 @@ if(academyMode){
    if(dialog===modal){target=demoLaunch;allowed=[demoLaunch]}
    else {allowed=[dialog];target=buttonIn(dialog,/Confirm & Next|Confirm decision & continue/)}
   }else if(status[lesson]&&lesson<5){target=next;allowed=[next]}
-  else if(lesson===0){target=buttonIn(guidedActions,/Open survey/);allowed=[target]}
+  else if(lesson===0){target=buttonIn(guidedActions,/Open survey|Load survey|Open demo/i);allowed=[target,open]}
   else if(lesson===1){target=buttonIn(guidedActions,/Open Survey Verification/);allowed=[target]}
   else if(lesson===2){target=canvas;allowed=[canvas,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Move map|Draw area|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing/)]}
   else if(lesson===3){target=draft.length?canvas:classSelect;allowed=[canvas,picker,...[...tools.querySelectorAll('button')].filter(b=>/Finish drawing|Undo|Redo|Move map|Draw area|Trace boundary|Fit map/.test(b.textContent)),buttonIn(guidedActions,/Cancel drawing|Fill gaps/)]}
@@ -2233,7 +2233,16 @@ if(academyMode){
   for(const n of document.querySelectorAll('.academy-dialog-ring'))if(n!==target||!dialog)n.classList.remove('academy-dialog-ring');
   if(target!==coachTarget){coachTarget=target;coachRing.classList.remove('coach-draw');void coachRing.offsetWidth;coachRing.classList.add('coach-draw')}
  }
- function guard(e){const n=e.target.closest?.('button,input,select,textarea,a,summary,canvas');if(n&&!coachAllowed.some(a=>a===n||a.contains(n))){e.preventDefault();e.stopImmediatePropagation()}}
+ function guard(e){
+  // Resolve the current controls synchronously: guided refreshes replace buttons.
+  coach();
+  const n=e.target.closest?.('button,input,select,textarea,a,summary,canvas');
+  if(!n)return;
+  if(n===demoLaunch&&modal.open)return;
+  if(coachAllowed.some(a=>a===n||a.contains(n)))return;
+  if(e.type==='keydown'&&!['Enter',' '].includes(e.key))return;
+  e.preventDefault();e.stopImmediatePropagation();
+ }
  for(const type of ['click','pointerdown','pointerup','keydown','change'])document.addEventListener(type,guard,true);
  setInterval(coach,180);
  academyLoop=()=>{updateLesson();coach()};
@@ -2262,7 +2271,7 @@ if(academyMode){
 }
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.1a Beta — Guided Training';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.10.1b Beta — Guided Training';
 setSurveyDetails();
 savedState = projectState();
 schedule();
