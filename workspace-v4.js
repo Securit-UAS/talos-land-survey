@@ -2431,7 +2431,7 @@ async function startSecurityPlanner(){
  const map=el('canvas','',body);map.style.cssText='position:static;display:block;flex:1;min-width:0;width:0;height:100%;background:#0e1d30;touch-action:none;border-radius:12px';
  map.setAttribute('aria-label','Security planning map');
  let loading=false,training=false;
- let localImage=null,metresPerPixel=null,calibration='unavailable',calPoints=[],sourceId=null,siteBoundary=[];const palette={"CCTV Tower":"#ff5757","RSI":"#ffab40","Fixed Camera":"#52c9ef","PTZ":"#368bff","Motion Detect":"#ffe066","Guard":"#4bd38b","Gateman":"#a78bfa","K9":"#ff7cc8","Patrol route":"#4bd38b","Fence":"#ffab40","Gate":"#a78bfa","Security zone":"#368bff","Lighting":"#ffe066","Annotation":"#ffffff","Checkpoint":"#ffe066"};
+ let geoFit=null,controlsGeo=[],pendingGeo=null;const bngDef='+proj=tmerc +lat_0=49 +lon_0=-2 +k=0.9996012717 +x_0=400000 +y_0=-100000 +ellps=airy +towgs84=446.448,-125.157,542.06,0.1502,0.247,0.8421,-20.4894 +units=m +no_defs';const toGrid=p=>geoFit?[geoFit.e+geoFit.a*p[0]-geoFit.b*p[1],geoFit.n-geoFit.b*p[0]-geoFit.a*p[1]]:p;let localImage=null,metresPerPixel=null,calibration='unavailable',calPoints=[],sourceId=null,siteBoundary=[];const palette={"CCTV Tower":"#ff5757","RSI":"#ffab40","Fixed Camera":"#52c9ef","PTZ":"#368bff","Motion Detect":"#ffe066","Guard":"#4bd38b","Gateman":"#a78bfa","K9":"#ff7cc8","Patrol route":"#4bd38b","Fence":"#ffab40","Gate":"#a78bfa","Security zone":"#368bff","Lighting":"#ffe066","Annotation":"#ffffff","Checkpoint":"#ffe066"};
  const routes=new Set(['Patrol route','Fence','Security zone']);let items=[],history=[],future=[],selected=-1,draft=[],mode='place',angle=0,zoom=1,panX=0,panY=0,projection=null,drag=null;
  const field=(label,tag='input')=>{el('p',label,side).style.margin='12px 0 4px';const n=el(tag,'',side);n.setAttribute('aria-label',label);n.style.width='100%';return n};
  const name=field('Plan name');name.value='Fictional security demonstration';
@@ -2499,7 +2499,7 @@ async function startSecurityPlanner(){
   const [x,y]=rotatePair(w/2,h/2,angle);
   return {ratio,x:map.width/2-x*ratio,y:map.height/2-y*ratio};
  }
- function paint(){if(!ready()||!map.clientWidth||!map.clientHeight)return;if(map.width!==map.clientWidth)map.width=map.clientWidth;if(map.height!==map.clientHeight)map.height=map.clientHeight;const base=localImage?imageFrame():mapFrame(map,[],{angle});projection={angle,ratio:base.ratio*zoom,x:(base.x-map.width/2)*zoom+map.width/2+panX,y:(base.y-map.height/2)*zoom+map.height/2+panY};const c=map.getContext('2d');c.clearRect(0,0,map.width,map.height);if(localImage){c.save();c.translate(projection.x,projection.y);c.scale(projection.ratio,projection.ratio);c.rotate(angle);c.drawImage(localImage,0,0);c.restore()}else renderMap(map,[],{projection,compass:true});if(siteBoundary.length){c.beginPath();siteBoundary.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));if(siteBoundary.length>2)c.closePath();c.strokeStyle='#4ade80';c.lineWidth=3;c.stroke();if(step===2)for(const p of siteBoundary){c.beginPath();c.arc(...at(p),5,0,Math.PI*2);c.fillStyle='#4ade80';c.fill()}}if(calPoints.length){c.beginPath();calPoints.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.strokeStyle='#ffe000';c.lineWidth=3;c.stroke()}for(const [i,f] of items.entries()){if(hidden.has(f.kind))continue;const [x,y]=at(f.points[0]);c.strokeStyle=f.colour;c.fillStyle=f.colour;c.lineWidth=i===selected?4:2;if(f.points.length>1){c.beginPath();f.points.forEach((p,j)=>j?c.lineTo(...at(p)):c.moveTo(...at(p)));if(f.kind==='Security zone'){c.closePath();c.globalAlpha=.22;c.fill();c.globalAlpha=1}c.stroke()}else{if(cameraKinds.has(f.kind)&&f.range>0&&hasScale()){const p=f.points[0];c.beginPath();c.moveTo(x,y);for(let j=0;j<=36;j++){const a=(f.bearing-f.fov/2+j*f.fov/36)*Math.PI/180;c.lineTo(...at([p[0]+Math.sin(a)*f.range/(localImage?metresPerPixel:1),p[1]+Math.cos(a)*f.range*(localImage?-1/metresPerPixel:1)]))}c.closePath();c.globalAlpha=.20;c.fill();c.globalAlpha=1;c.stroke()}c.beginPath();c.arc(x,y,8,0,Math.PI*2);c.fill();c.strokeStyle=i===selected?'#ffe000':'white';c.stroke()}if(i===selected&&cameraKinds.has(f.kind)){const h=handle(f);c.beginPath();c.moveTo(x,y);c.lineTo(...h);c.strokeStyle='#ffe000';c.lineWidth=2;c.stroke();c.beginPath();c.arc(...h,7,0,Math.PI*2);c.fillStyle='#ffe000';c.fill()}c.font='bold 13px system-ui';c.strokeStyle='#091320';c.lineWidth=3;c.strokeText(f.label,x+12,y-10);c.fillStyle='white';c.fillText(f.label,x+12,y-10)}if(draft.length){c.beginPath();draft.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.strokeStyle='#ffe000';c.lineWidth=3;c.stroke()}if(training||!hasScale()){c.font='bold 14px system-ui';c.fillStyle='#091320';c.fillRect(12,map.height-36,315,26);c.fillStyle='#ffe066';c.fillText(training?'TRAINING DATA — FICTIONAL PLAN':'UNCALIBRATED — NO METRIC SCALE',20,map.height-18)}}
+ function paint(){if(!ready()||!map.clientWidth||!map.clientHeight)return;if(map.width!==map.clientWidth)map.width=map.clientWidth;if(map.height!==map.clientHeight)map.height=map.clientHeight;const base=localImage?imageFrame():mapFrame(map,[],{angle});projection={angle,ratio:base.ratio*zoom,x:(base.x-map.width/2)*zoom+map.width/2+panX,y:(base.y-map.height/2)*zoom+map.height/2+panY};const c=map.getContext('2d');c.clearRect(0,0,map.width,map.height);if(localImage){c.save();c.translate(projection.x,projection.y);c.scale(projection.ratio,projection.ratio);c.rotate(angle);c.drawImage(localImage,0,0);c.restore()}else renderMap(map,[],{projection,compass:true});if(siteBoundary.length){c.beginPath();siteBoundary.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));if(siteBoundary.length>2)c.closePath();c.strokeStyle='#4ade80';c.lineWidth=3;c.stroke();if(step===2)for(const p of siteBoundary){c.beginPath();c.arc(...at(p),5,0,Math.PI*2);c.fillStyle='#4ade80';c.fill()}}if(calPoints.length){for(const [i,p] of calPoints.entries()){const [x,y]=at(p);c.beginPath();c.arc(x,y,7,0,Math.PI*2);c.fillStyle='#ffe000';c.fill();c.font='bold 14px system-ui';c.fillText(String(i+1),x+10,y-8)}c.beginPath();calPoints.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.strokeStyle='#ffe000';c.lineWidth=3;c.stroke()}for(const [i,f] of items.entries()){if(hidden.has(f.kind))continue;const [x,y]=at(f.points[0]);c.strokeStyle=f.colour;c.fillStyle=f.colour;c.lineWidth=i===selected?4:2;if(f.points.length>1){c.beginPath();f.points.forEach((p,j)=>j?c.lineTo(...at(p)):c.moveTo(...at(p)));if(f.kind==='Security zone'){c.closePath();c.globalAlpha=.22;c.fill();c.globalAlpha=1}c.stroke()}else{if(cameraKinds.has(f.kind)&&f.range>0&&hasScale()){const p=f.points[0];c.beginPath();c.moveTo(x,y);for(let j=0;j<=36;j++){const a=(f.bearing-f.fov/2+j*f.fov/36)*Math.PI/180;c.lineTo(...at([p[0]+Math.sin(a)*f.range/(localImage?metresPerPixel:1),p[1]+Math.cos(a)*f.range*(localImage?-1/metresPerPixel:1)]))}c.closePath();c.globalAlpha=.20;c.fill();c.globalAlpha=1;c.stroke()}c.beginPath();c.arc(x,y,8,0,Math.PI*2);c.fill();c.strokeStyle=i===selected?'#ffe000':'white';c.stroke()}if(i===selected&&cameraKinds.has(f.kind)){const h=handle(f);c.beginPath();c.moveTo(x,y);c.lineTo(...h);c.strokeStyle='#ffe000';c.lineWidth=2;c.stroke();c.beginPath();c.arc(...h,7,0,Math.PI*2);c.fillStyle='#ffe000';c.fill()}c.font='bold 13px system-ui';c.strokeStyle='#091320';c.lineWidth=3;c.strokeText(f.label,x+12,y-10);c.fillStyle='white';c.fillText(f.label,x+12,y-10)}if(draft.length){c.beginPath();draft.forEach((p,i)=>i?c.lineTo(...at(p)):c.moveTo(...at(p)));c.strokeStyle='#ffe000';c.lineWidth=3;c.stroke()}if(training||!hasScale()){c.font='bold 14px system-ui';c.fillStyle='#091320';c.fillRect(12,map.height-36,315,26);c.fillStyle='#ffe066';c.fillText(training?'TRAINING DATA — FICTIONAL PLAN':'UNCALIBRATED — NO METRIC SCALE',20,map.height-18)}}
  const collapsed=new Set();
  function refresh(){
   range.disabled=!hasScale();
@@ -2508,7 +2508,7 @@ async function startSecurityPlanner(){
    for(const control of fields){control.hidden=!visible;control.previousElementSibling.hidden=!visible}
   }
   coverageNote.hidden=!isCamera;
-  placeTool.setAttribute('aria-pressed',String(mode==='place'));
+  placeTool.setAttribute('aria-pressed',String(mode==='place'));placeTool.style.background=mode==='place'?'#28598a':'';placeTool.style.outline=mode==='place'?'2px solid #519df1':'';selectTool.style.background=mode==='select'?'#28598a':'';selectTool.style.outline=mode==='select'?'2px solid #519df1':'';
   selectTool.setAttribute('aria-pressed',String(mode==='select'));
   updateAsset.disabled=deleteAsset.disabled=selected<0;
   finishRoute.hidden=step!==3||!routes.has(wanted)||!draft.length;
@@ -2548,7 +2548,7 @@ async function startSecurityPlanner(){
  btn(top,'Undo',()=>{if(history.length){future.push(current());restorePlan(JSON.parse(history.pop()))}});btn(top,'Redo',()=>{if(future.length){history.push(current());restorePlan(JSON.parse(future.pop()))}});
  btn(top,'Rotate',()=>{angle+=Math.PI/12;paint()});btn(top,'Fit map',()=>{zoom=1;panX=panY=0;paint()});
  const updateAsset=btn(side,'Update selected',()=>{if(selected>=0){snap();const v=values();items[selected]={...items[selected],...v,label:v.label||items[selected].label,kind:items[selected].kind};refresh()}});const deleteAsset=btn(side,'Delete selected',()=>{if(selected>=0){snap();items.splice(selected,1);selected=-1;refresh()}});
- btn(top,'Save JSON',()=>{if(!ready())return;if(draft.length||siteBoundary.length&&!validRing(siteBoundary))return status.textContent='Finish or clear the current drawing before saving.';download('TALOS-security-demo.json',new Blob([JSON.stringify({schema:'talos-security-1',name:name.value,fingerprint:sourceId||fingerprint,calibration,metresPerPixel,siteBoundary,items,hidden:[...hidden],training,counters,view:{angle,zoom,panX,panY}},null,2)],{type:'application/json'}))});
+ btn(top,'Save JSON',()=>{if(!ready())return;if(draft.length||siteBoundary.length&&!validRing(siteBoundary))return status.textContent='Finish or clear the current drawing before saving.';download('TALOS-security-demo.json',new Blob([JSON.stringify({schema:'talos-security-1',name:name.value,fingerprint:sourceId||fingerprint,calibration,metresPerPixel,geoFit,controlsGeo,siteBoundary,items,hidden:[...hidden],training,counters,view:{angle,zoom,panX,panY}},null,2)],{type:'application/json'}))});
  let cameraEdit=null;
  function applyCamera(){
   const f=items[selected];if(!f||!cameraKinds.has(f.kind))return;
@@ -2596,7 +2596,7 @@ async function startSecurityPlanner(){
       typeof f.label==='string'&&typeof f.note==='string'&&(f.speed==null||Number.isFinite(f.speed)&&f.speed>0)&&
       (f.dwell==null||Number.isFinite(f.dwell)&&f.dwell>=0)&&/^#[a-f0-9]{6}$/i.test(f.colour)&&Number.isFinite(f.bearing)&&Number.isFinite(f.range)&&f.range>=0&&Number.isFinite(f.fov)&&f.fov>=1&&f.fov<=360))throw Error('Plan contains invalid geometry or asset properties.');
   if(localImage&&p.metresPerPixel!=null&&!(Number.isFinite(p.metresPerPixel)&&p.metresPerPixel>0))throw Error('Invalid reference scale in plan.');
-  if(localImage){metresPerPixel=p.metresPerPixel??null;calibration=metresPerPixel?'Manual reference scale only':'Uncalibrated'}
+  if(localImage){metresPerPixel=p.metresPerPixel??null;geoFit=p.geoFit&&['a','b','e','n'].every(k=>Number.isFinite(p.geoFit[k]))&&Math.hypot(p.geoFit.a,p.geoFit.b)>0?p.geoFit:null;controlsGeo=Array.isArray(p.controlsGeo)?p.controlsGeo.filter(c=>pointValid(c.p)&&pointValid(c.g)):[];calibration=geoFit?'Indicative coordinate calibration':metresPerPixel?'Manual reference scale only':'Uncalibrated'}
   training=training||p.training===true;
   history=[];future=[];calPoints=[];name.value=typeof p.name==='string'?p.name:'';
   angle=Number.isFinite(p.view?.angle)?p.view.angle:0;zoom=Number.isFinite(p.view?.zoom)?Math.max(1,Math.min(80,p.view.zoom)):1;
@@ -2667,7 +2667,7 @@ async function startSecurityPlanner(){
    const figure=add('figure','',parent),image=add('img','',figure);image.src=url;image.alt=caption;add('figcaption',caption,figure);
   };
   const location=(cell,point)=>{
-   if(localImage){cell.textContent='Image coordinates only';return}
+   if(localImage&&!geoFit){cell.textContent='Image coordinates only';return}point=toGrid(point);
    cell.textContent='BNG E '+point[0].toFixed(2)+' N '+point[1].toFixed(2);
    if(typeof window.proj4!=='function'){add('div','GPS conversion unavailable',cell);return}
    let lon,lat;
@@ -2747,7 +2747,7 @@ async function startSecurityPlanner(){
   if(!drag)return;
   const x=e.offsetX,y=e.offsetY;
   if(Math.hypot(x-drag.x,y-drag.y)>4)drag.moved=true;
-  if(drag.moved&&(drag.rotating||drag.moving)){if(!drag.saved){snap();drag.saved=true}const f=items[selected];if(drag.moving&&!drag.rotating){const point=from(x,y);if(inside(point))f.points=[point];paint();return}const p=at(f.points[0]);f.bearing=(Math.atan2(x-p[0],-(y-p[1]))*180/Math.PI-angle*180/Math.PI+720)%360;bearing.value=Math.round(f.bearing);paint();return}if(drag.moved&&mode==='select'&&drag.vertex<0){panX=drag.px+x-drag.x;panY=drag.py+y-drag.y;paint()}
+  if(drag.moved&&(drag.rotating||drag.moving)){if(!drag.saved){snap();drag.saved=true}const f=items[selected];if(drag.moving&&!drag.rotating){const point=from(x,y);if(inside(point))f.points=[point];paint();return}const p=at(f.points[0]);f.bearing=(Math.atan2(x-p[0],-(y-p[1]))*180/Math.PI-angle*180/Math.PI+720)%360;bearing.value=Math.round(f.bearing);paint();return}if(drag.moved&&drag.vertex<0){panX=drag.px+x-drag.x;panY=drag.py+y-drag.y;paint()}
  };
  map.onpointercancel=()=>{if(drag?.saved)restorePlan(JSON.parse(history.pop()));drag=null};
  map.onpointerup=e=>{
@@ -2762,7 +2762,7 @@ async function startSecurityPlanner(){
    return;
   }
   if(step===1&&localImage&&mode==='place'&&inside(p)){
-   if(calPoints.length>=2)calPoints=[];calPoints.push(p);paint();return;
+   pendingGeo=p;coord.value='';coord.focus();status.textContent='Paste latitude, longitude for the selected point, then Add control point.';calPoints=[...controlsGeo.map(c=>c.p),p];paint();return;
   }
   if(step===2&&mode==='place'&&inside(p)){
    if(d.vertex===0&&siteBoundary.length>=3){next.click();return}
@@ -2799,7 +2799,7 @@ async function startSecurityPlanner(){
    localImage?.close();localImage=source.image??null;sourceId=source.id??null;training=source.training??false;
    calibration=localImage?'Uncalibrated':'GeoTIFF georeferenced';
    const direction=localImage?'Indicative direction (degrees from image up)':'Indicative direction (degrees from grid north)';
-   bearing.setAttribute('aria-label',direction);bearing.previousElementSibling.textContent=direction;metresPerPixel=null;calPoints=[];
+   bearing.setAttribute('aria-label',direction);bearing.previousElementSibling.textContent=direction;metresPerPixel=null;geoFit=null;controlsGeo=[];pendingGeo=null;calPoints=[];
    angle=panX=panY=0;zoom=1;projection=null;reached=0;history=[];future=[];
    for(const k of Object.keys(counters))delete counters[k];
    restorePlan({items:[],siteBoundary:[],hidden:[]});go(1);
@@ -2818,16 +2818,16 @@ async function startSecurityPlanner(){
   if(step===2){let best=0,edge=0;for(let i=0;i<siteBoundary.length;i++){const a=localImage?siteBoundary[i]:pixel(siteBoundary[i]),b=localImage?siteBoundary[(i+1)%siteBoundary.length]:pixel(siteBoundary[(i+1)%siteBoundary.length]);const d=Math.hypot(b[0]-a[0],b[1]-a[1]);if(d>best){best=d;edge=Math.atan2(b[1]-a[1],b[0]-a[0])}}angle=(((-edge+Math.PI/2)%Math.PI)+Math.PI)%Math.PI-Math.PI/2;zoom=1;panX=panY=0;go(3);requestAnimationFrame(()=>{paint();if(!projection)return;const pts=siteBoundary.map(at),xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),w=Math.max(...xs)-Math.min(...xs),h=Math.max(...ys)-Math.min(...ys);zoom=Math.max(1,Math.min(80,.85*Math.min(map.width/Math.max(1,w),map.height/Math.max(1,h))));panX=(map.width/2-(Math.max(...xs)+Math.min(...xs))/2)*zoom;panY=(map.height/2-(Math.max(...ys)+Math.min(...ys))/2)*zoom;paint()});return}go(Math.min(5,step+1));
  });
  const skip=btn(panel,'Skip',()=>{
-  if(step===1){calibration='Uncalibrated';metresPerPixel=null;calPoints=[]}
+  if(step===1){calibration='Uncalibrated';metresPerPixel=null;geoFit=null;controlsGeo=[];pendingGeo=null;calPoints=[]}
   if(step===2&&siteBoundary.length){snap();siteBoundary=[]}
   go(step+1);
  });
  const maps=btn(panel,'Open Google Maps',()=>window.open('https://maps.google.com','_blank','noopener'));
- const distance=el('input','',panel);distance.type='number';distance.min='0';distance.placeholder='Reference distance (m)';distance.setAttribute('aria-label','Reference distance (m)');
+ const coord=el('input','',panel);coord.placeholder='Latitude, longitude';coord.setAttribute('aria-label','Google Maps coordinates');const addControl=btn(panel,'Add control point',()=>{const v=coord.value.trim().split(/[ ,]+/).map(Number);if(!pendingGeo||v.length!==2||!v.every(Number.isFinite)||Math.abs(v[0])>90||Math.abs(v[1])>180||typeof window.proj4!=='function')return status.textContent='Select an image point and enter valid latitude, longitude.';if(controlsGeo.some(c=>Math.hypot(c.p[0]-pendingGeo[0],c.p[1]-pendingGeo[1])<1))return status.textContent='Choose a different image point.';const g=window.proj4('EPSG:4326',bngDef,[v[1],v[0]]);if(!g.every(Number.isFinite))return;controlsGeo.push({p:pendingGeo,g});pendingGeo=null;calPoints=controlsGeo.map(c=>c.p);coord.value='';status.textContent=controlsGeo.length+' control points recorded. Minimum 2; recommended 4.';paint()});const removeControl=btn(panel,'Remove last point',()=>{controlsGeo.pop();pendingGeo=null;calPoints=controlsGeo.map(c=>c.p);status.textContent=controlsGeo.length+' control points recorded.';paint()});const applyGeo=btn(panel,'Calculate coordinate calibration',()=>{if(controlsGeo.length<2)return status.textContent='Add at least two coordinate control points.';const n=controlsGeo.length,mean=k=>controlsGeo.reduce((s,c)=>s+k(c),0)/n,x=mean(c=>c.p[0]),y=mean(c=>c.p[1]),e=mean(c=>c.g[0]),north=mean(c=>c.g[1]);let den=0,a=0,b=0;for(const c of controlsGeo){const u=c.p[0]-x,v=c.p[1]-y,E=c.g[0]-e,N=c.g[1]-north;den+=u*u+v*v;a+=u*E-v*N;b-=v*E+u*N}a/=den;b/=den;const scale=Math.hypot(a,b);if(!Number.isFinite(scale)||scale<=0)return status.textContent='Invalid control geometry.';const fit={a,b,e:e-a*x+b*y,n:north+b*x+a*y};const rms=Math.sqrt(mean(c=>(fit.e+a*c.p[0]-b*c.p[1]-c.g[0])**2+(fit.n-b*c.p[0]-a*c.p[1]-c.g[1])**2));if(!confirm('Indicative calibration: '+n+' points, '+scale.toFixed(4)+' m/pixel, fit RMS '+rms.toFixed(2)+' m. '+(n===2?'Two points cannot independently verify accuracy. ':'Residuals are not independent accuracy checks. ')+'Accept?'))return;geoFit=fit;metresPerPixel=scale;calibration='Indicative coordinate calibration ('+n+' points; RMS '+rms.toFixed(2)+' m)';calPoints=[];go(2)});const distance=el('input','',panel);distance.type='number';distance.min='0';distance.placeholder='Reference distance (m)';distance.setAttribute('aria-label','Reference distance (m)');
  const calibrate=btn(panel,'Apply reference distance',()=>{
   const d=Number(distance.value),pixels=length(calPoints);
   if(calPoints.length!==2||!Number.isFinite(d)||d<=0||!pixels||!Number.isFinite(d/pixels))return status.textContent='Select two distinct image points and enter a positive reference distance.';
-  metresPerPixel=d/pixels;calibration='Manual reference scale only';calPoints=[];go(2);
+  geoFit=null;metresPerPixel=d/pixels;calibration='Manual reference scale only';calPoints=[];go(2);
  });
  const clear=btn(panel,'Clear boundary',()=>{if(siteBoundary.length){snap();siteBoundary=[];paint()}});
  let reached=0;
@@ -2841,9 +2841,9 @@ async function startSecurityPlanner(){
   });
   openLocal.hidden=demo.hidden=n!==0;next.hidden=n===0||n===5;
   skip.hidden=!(n===1&&localImage||n===2);skip.textContent=n===1?'Skip calibration':'Skip boundary';
-  maps.hidden=distance.hidden=calibrate.hidden=!(n===1&&localImage);clear.hidden=n!==2;
+  maps.hidden=distance.hidden=calibrate.hidden=coord.hidden=addControl.hidden=removeControl.hidden=applyGeo.hidden=!(n===1&&localImage);clear.hidden=n!==2;
   reportButton.hidden=n<4;placeTool.hidden=n!==3;selectTool.hidden=n<1||n>4;side.style.display=n===3||n===4?'block':'none';calibrationBanner.hidden=n!==1;calibrationBanner.style.background=localImage?'#493a16':'#123c31';calibrationBanner.textContent=localImage?'Calibration required — establish a reference distance or skip.':'Georeferenced GeoTIFF detected — scale and coordinates loaded. No manual calibration required.';
-  status.textContent=['Choose local GeoTIFF, JPG or PNG, or load the Head Office demo.',localImage?'Click two points on the image and enter their known distance, or skip calibration.':'GeoTIFF georeferencing loaded. Confirm the source and continue.','Click around the operational boundary. Drag a vertex to edit it, or click the first vertex to close.','Choose a security tool and place assets. Finish multi-point shapes using Finish route.','Review, edit or hide assets and save your editable JSON.','Open the Security PDF report, then choose Print / Save as PDF. You can also export an annotated PNG or save the editable JSON.'][n]+(n>=2?' · '+calibration:'');
+  status.textContent=['Choose local GeoTIFF, JPG or PNG, or load the Head Office demo.',localImage?'Select image points and paste Google Maps coordinates (minimum two, ideally four), or use reference distance only.':'GeoTIFF georeferencing loaded. Confirm the source and continue.','Click around the operational boundary. Drag a vertex to edit it, or click the first vertex to close.','Choose a security tool and place assets. Finish multi-point shapes using Finish route.','Review, edit or hide assets and save your editable JSON.','Open the Security PDF report, then choose Print / Save as PDF. You can also export an annotated PNG or save the editable JSON.'][n]+(n>=2?' · '+calibration:'');
   refresh();
  }
  local.onchange=async()=>{
