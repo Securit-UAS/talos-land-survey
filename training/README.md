@@ -1,5 +1,13 @@
 # TALOS Land Survey operator training
 
+## V0.9.1 Beta
+
+Open **Training Academy** from the TALOS header. It opens a separate tab with six lessons driven by the standard survey tools and the public HQ demo. Use **Previous lesson**, **Next lesson** and **Show hint**. The practice project and lesson progress are held in that tab. **Reset training** clears the practice session. Local survey imports and project saving are disabled there, and practice reports carry the training notice.
+
+In Review & Group, select the group checkboxes and choose **Merge selected groups**. The first selected group in schedule order provides a default name, which you can change. To keep an existing group and add items, select the full group and the individual measurements, then choose **Add to group**. To remove an individual measurement, expand its group, select just that measurement and choose **Ungroup selected**. For a partial group merge, review the confirmation before moving the selected members. Hidden, filtered-out and unselected members stay in their original groups.
+
+The Academy is a prototype. Progress tracks core app actions during the current session. It does not score tracing accuracy, snapping quality or whether a gap or overlap was resolved correctly.
+
 **TRAINING DATA — NOT FOR COMMERCIAL USE**
 
 Use the public Head Office demo from the application's welcome dialogue. These exercises use visual interpretation. The synthetic geometry exercise provides exact numerical checks.

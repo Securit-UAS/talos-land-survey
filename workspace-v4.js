@@ -1,5 +1,7 @@
 
 (()=>{'use strict';
+const academyMode=new URLSearchParams(location.search).get('mode')==='academy';
+let academyReset=false;
 let qa={},files={},fingerprint='',approval=null,busy=false,undoStack=[],redoStack=[],gesture=null;
 const emptyVerification=()=>({alignment:[],dimensions:[],baselines:[],decision:null});
 let verification=emptyVerification();
@@ -9,7 +11,7 @@ const skippedTraining='Skipped — Training Dataset';
 const skippedTrainingNotice='Validation skipped — Training dataset only';
 const verificationOutcome=()=>verification.decision?.outcome===skippedTraining?skippedTrainingNotice:verification.decision?.outcome;
 const el=(tag,txt,parent)=>{let e=document.createElement(tag);if(txt)e.textContent=txt;if(parent)parent.append(e);return e};
-const btn=(parent,label,fn)=>{let b=el('button',label,parent);b.type='button';b.onclick=fn;return b};
+const btn=(parent,label,fn)=>{let b=el('button',label,parent);b.type='button';b.onclick=fn;if(academyMode&&/^Save project$/i.test(label))b.dataset.action='save';return b};
 const css=el('style','',document.head);css.textContent='dialog{background:#102030;color:#edf6ff;border:1px solid #50657e;border-radius:12px;padding:24px;width:min(560px,92vw)}dialog::backdrop{background:#000b}#ready{float:right;padding:10px;border-radius:6px;font-weight:bold}#properties{padding:10px;border:1px solid #50657e;border-radius:8px}#mapTools button.active{background:#26759b}#mapReadout{bottom:90px}#packageSummary{white-space:pre-wrap} @media print{#ready,#mapReadout,dialog{display:none!important}}';
 const ready=el('span','Not set',document.querySelector('header'));ready.id='ready';ready.style.position='absolute';ready.style.right='24px';ready.style.top='18px';
 const aside=document.querySelector('aside'),advanced=el('details','',aside);el('summary','Advanced / survey QA',advanced);advanced.append(panel,control,$('status'));const packageSummary=el('p','No package loaded',advanced);packageSummary.id='packageSummary';
@@ -185,6 +187,7 @@ async function importPackage({manifest,project,...incoming},training){
   controls();readiness();schedule();draw();modal.close();
 }
 folder.onchange=async()=>{
+  if(academyMode)return;
   if(busy||!allowReplace())return;
   busy=true;
   try{
@@ -235,7 +238,7 @@ async function resume(file){let p=JSON.parse(await file.text());if(qa.conflict||
   features=p.features; gcps=p.gcps; resetWorkspace();
   for(const kind of p.hiddenKinds||[])hiddenKinds.add(kind);
   for(let k of ['site','operator','date'])$(k).value=p[k]||'';setSurveyDetails(p.details);savedState=projectState();readiness();if(p.view&&[p.view.scale,p.view.ox,p.view.oy].every(Number.isFinite)&&p.view.scale>0){({scale,ox,oy}=p.view);mapAngle=Number.isFinite(p.view.mapAngle)?p.view.mapAngle:0;viewportPrepared=p.view.viewportPrepared===true;if(Number.isFinite(p.view.width))ox+=(canvas.width-p.view.width)/2;if(Number.isFinite(p.view.height))oy+=(canvas.height-p.view.height)/2}selected=-1;draft=[];schedule();draw();props();if(guided){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}}
-$('project').onchange=async()=>{const input=$('project');try{if(input.files[0]&&allowReplace())await resume(input.files[0])}catch(e){alert(e.message)}finally{input.value=''}};
+$('project').onchange=async()=>{const input=$('project');try{if(!academyMode&&input.files[0]&&allowReplace())await resume(input.files[0])}catch(e){alert(e.message)}finally{input.value=''}};
 
 const library=[['Total site extent','#ef4444'],['Operational / occupied land','#f97316'],['Client-supplied ownership boundary','#e2e8f0'],['Main building footprint','#2563eb'],['Ancillary building','#60a5fa'],['Temporary structure','#818cf8'],['Other permanent structure','#6366f1'],['Footpaths and pedestrian areas','#cbd5e1'],['Service yards and loading areas','#b45309'],['General hardstanding','#f59e0b'],['Unsurfaced tracks','#a16207'],['Maintained grassland','#4ade80'],['Rough grassland','#84cc16'],['Woodland','#166534'],['Scrub and vegetation','#65a30d'],['Formal gardens and planting','#a3e635'],['Agricultural land','#ca8a04'],['Bare ground','#a8a29e'],['Natural grass sports pitch','#10b981'],['Artificial sports pitch','#14b8a6'],['Playground','#fb923c'],['Outdoor courts','#f43f5e'],['Other recreational land','#2dd4bf'],['Standing water','#0ea5e9'],['Watercourse','#38bdf8'],['Drainage / attenuation basin','#0891b2'],['Wetland','#155e75'],['Cemetery and burial grounds','#7c3aed'],['Memorial gardens','#c084fc'],['Utilities and infrastructure','#eab308'],['Vacant or unused land','#78716c'],['Construction / development land','#b91c1c'],['Unclassified / requires review','#9ca3af'],['Hedge','#65a30d'],['Kerb','#cbd5e1'],['Drainage channel','#0891b2'],['Retaining wall','#a16207'],['Road centreline','#64748b'],['General distance','#ffffff']];
 for(const [k,c] of library){if(!kinds.includes(k)){kinds.push(k);colors.push(c);$('kind').add(new Option(k,k))}}
@@ -411,8 +414,8 @@ $('apply').onclick=()=>{
   }
 };
 const save4=$('save').onclick;
-$('save').onclick=()=>{if(draft.length)return alert('Finish or cancel the current drawing before saving.');if(!meta||!fingerprint||qa.conflict)return save4();save4();savedState=projectState()};
-window.addEventListener('beforeunload',e=>{if(meta&&hasChanges()){e.preventDefault();e.returnValue=''}});
+$('save').onclick=()=>{if(academyMode)return;if(draft.length)return alert('Finish or cancel the current drawing before saving.');if(!meta||!fingerprint||qa.conflict)return save4();save4();savedState=projectState()};
+window.addEventListener('beforeunload',e=>{if(!academyReset&&meta&&hasChanges()){e.preventDefault();e.returnValue=''}});
 const brand=el('img','',document.querySelector('header'));brand.src='https://securit-uas.github.io/talos-estate-manager/securit-logo.png';brand.alt='Securit Group';brand.style.cssText='float:left;width:110px;max-height:58px;object-fit:contain;margin-right:18px';document.querySelector('header').prepend(brand);
 let back=el('a','← Estate Manager',document.querySelector('header'));back.href='https://securit-uas.github.io/talos-estate-manager/';back.style.cssText='color:#519df1;margin-left:16px';
 let brandCss=el('style','',document.head);brandCss.textContent=':root{color-scheme:dark}body{font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#091320;color:#ecf4ff}header{background:#0b1b2d;border-bottom:1px solid #2b405b;box-shadow:0 14px 35px #0003}aside,dialog{background:#13243a;color:#ecf4ff;border-color:#2b405b}input,select,textarea{background:#0e1d30;color:#ecf4ff;border-color:#2b405b}button{background:#182c45;color:#ecf4ff;border-color:#2b405b;transition:box-shadow .18s,border-color .18s,background-color .18s}button:hover{border-color:#ff4c5b!important;box-shadow:0 0 1px #ff4c5b55,0 0 13px #ff263f88,0 0 26px #ff263f44!important}button:focus-visible{outline:2px solid #ff6571;outline-offset:3px}#mapTools>*{background:#13243aee}#mapTools button.active,#save{background:#519df1;color:#091320;border-color:#519df1}#properties{border-color:#2b405b}#stage{background:#091320}aside h2{font-size:15px}aside details{margin:12px 0}aside label{font-size:13px}#mapReadout{background:#13243aee}#ready{font-size:12px}#traceHint{background:#13243aee!important}';
@@ -917,7 +920,6 @@ const selectClass = btn(reviewTools, 'Select filtered classification', () => {
 const matching=options(actions,'Match visible results by',[
  ['kind','Classification'],['surface','Surface material'],['name','Feature name'],['combined','Classification and surface material']
 ]);
-matching.closest('label').style.display='none';
 const selectMatching=btn(reviewTools,'Select matching',()=>{
  const [source]=reviewChosen();
  if(!source||reviewChosen().length!==1)return;
@@ -925,7 +927,6 @@ const selectMatching=btn(reviewTools,'Select matching',()=>{
   matching.value==='name'?(f.name||f.kind).trim().toLowerCase():matching.value==='surface'?f.surface||surfaceOptions[0]:f.kind;
  setReviewSelection(reviewEligible().filter(f=>f.type===source.type&&key(f)===key(source)),true);
 });
-selectMatching.style.display='none';
 btn(reviewTools, 'Select all visible results', () => setReviewSelection(reviewEligible(), true)).dataset.extra='true';
 btn(reviewTools, 'Clear selection', () => { reviewSelection.clear(); renderReview(); });
 const groupSelected=btn(reviewTools, 'Group selected', () => {
@@ -933,13 +934,16 @@ const groupSelected=btn(reviewTools, 'Group selected', () => {
   if (list.length < 2) return alert('Select at least two features.');
   if(new Set(list.map(f=>f.type)).size!==1)return alert('Select features with the same geometry type.');
   if (!editableReview(list)) return;
-  const name = groupName.value.trim();
-  if (!name) return;
   const existing=[...new Set(list.map(f=>f.reviewGroup).filter(Boolean))];
-  if(existing.some(id=>features.some(f=>f.reviewGroup===id&&!list.includes(f)))&&!confirm('Move only selected members out of their existing groups?'))return;
+  const selectedMembers=new Set(list);
+  const partial=existing.some(id=>features.some(f=>f.reviewGroup===id&&!selectedMembers.has(f)));
+  const destination=existing.length===1&&!partial?existing[0]:null;
+  if(partial&&!confirm('Move only selected members? Hidden, filtered-out and unselected members stay in their original groups.'))return;
+  const name=groupName.value.trim()||defaultGroupName(list);
   remember();
-  const id = crypto.randomUUID();
+  const id = destination||crypto.randomUUID();
   for (const f of list) { f.reviewGroup = id; f.reviewGroupName = name; }
+  if(academyMode&&existing.length>1)academyMerged=true;
   collapsedGroups.add(id);knownReviewGroups.add(id);reviewSelection.clear();groupNameEdited=false;classFilter.value='';zoomSelection=false;
   refreshReview();
 });
@@ -993,9 +997,9 @@ reviewCanvas.onpointerup=e=>{
 const reviewUndo = btn(reviewTools, 'Undo', () => { restore(undoStack, redoStack); renderReview(); });
 const reviewRedo = btn(reviewTools, 'Redo', () => { restore(redoStack, undoStack); renderReview(); });
 const reviewAdvanced=el('details','',reviewTools);el('summary','Advanced review tools',reviewAdvanced);
-for(const control of [nameFilter,sortOrder,bulk,matching])reviewAdvanced.append(control.closest('label'));
-for(const control of [selectClass,selectMatching,groupMap,zoomBtn,reviewRedo])reviewAdvanced.append(control);
-matching.closest('label').style.display='';selectMatching.style.display='';
+for(const control of [nameFilter,sortOrder,bulk])reviewAdvanced.append(control.closest('label'));
+for(const control of [selectClass,groupMap,zoomBtn])reviewAdvanced.append(control);
+matching.closest('label').after(selectMatching);
 reviewTools.insertBefore(actions,selectionInfo);reviewTools.insertBefore(groupSelected,selectionInfo.nextSibling);
 groupSelected.style.cssText='width:100%;background:#2563eb;color:white;font-weight:700;padding:12px';
 actions.style.cssText='display:grid;grid-template-columns:1fr;gap:8px';
@@ -1046,13 +1050,18 @@ function reviewFeatureRow(body, f) {
   surface.onchange = () => { remember(); f.surface = surface.value; schedule(); updateReviewActions(); };
   el('td', measured(f), row);
 }
+function defaultGroupName(list){
+  return list.find(f=>f.reviewGroupName)?.reviewGroupName ||
+    (list.length&&list.every(f=>f.kind===list[0].kind)?list[0].kind:'Combined measurements');
+}
 function updateReviewActions() {
   const list = reviewChosen();
-  if(!groupNameEdited)groupName.value=list.length&&list.every(f=>f.kind===list[0].kind)?list[0].kind:classFilter.value||'';
+  const selectedGroups=new Set(list.map(f=>f.reviewGroup).filter(Boolean));
+  if(!groupNameEdited)groupName.value=list.length?defaultGroupName(list):classFilter.value||'';
   bulk.disabled = !list.length || list.some(f => f.locked) || !!qa.conflict;
   zoomBtn.disabled = !list.some(visible);
   selectMatching.disabled=list.length!==1;
-  groupSelected.textContent=new Set(list.map(f=>f.reviewGroup).filter(Boolean)).size>1?'Merge selected groups':'Group selected';
+  groupSelected.textContent=selectedGroups.size>1?'Merge selected groups':selectedGroups.size===1&&list.some(f=>!f.reviewGroup)?'Add to group':'Group selected';
   groupSelected.disabled=list.length<2||new Set(list.map(f=>f.type)).size>1||list.some(f=>f.locked)||!!qa.conflict;
   groupMap.disabled=!list.length||!!qa.conflict;
   reviewUndo.disabled = !undoStack.length;
@@ -1349,6 +1358,8 @@ $('report').onclick = async () => {
   }
   classTotals(d.body);
   d.close();
+  academyReport=true;
+  refreshAcademy();
   popup.focus();
   print.focus();
 };
@@ -1380,7 +1391,7 @@ const guidedSteps=el('div','',guidedBar);guidedSteps.id='guidedSteps';
 const guidedPanel=el('section','',aside);guidedPanel.id='guidedPanel';aside.prepend(guidedPanel);
 const modeSwitch=btn(document.querySelector('header'),'Advanced Mode',()=>setGuided(!guided));
 let guided=true, guidedStep=0;
-try{guided=localStorage.getItem('talos-interface')!=='advanced'}catch(e){}
+try{if(!academyMode)guided=localStorage.getItem('talos-interface')!=='advanced'}catch(e){}
 const stepNames=['Load survey','Define boundary','Measure land','Review & Group','Generate report','Verify survey'];
 const stepOrder=[0,5,1,2,3,4];
 const stepButtons=[];
@@ -1468,7 +1479,7 @@ function validLoupe(value){
   magnification:[2,4,8,16].includes(value?.magnification)?value.magnification:8,
   corner:['top-left','top-right','bottom-left','bottom-right'].includes(value?.corner)?value.corner:'top-right'};
 }
-try{loupeSettings=validLoupe(JSON.parse(localStorage.getItem('talos-loupe')))}catch{}
+try{if(!academyMode)loupeSettings=validLoupe(JSON.parse(localStorage.getItem('talos-loupe')))}catch{}
 const loupeBar=el('div','',aside);loupeBar.id='precision-controls';
 const loupeToggle=btn(loupeBar,'Precision Loupe',()=>changeLoupe({...loupeSettings,enabled:!loupeSettings.enabled}));
 const loupeMag=options(loupeBar,'Loupe magnification',[2,4,8,16].map(n=>[String(n),n+'×']));
@@ -1487,7 +1498,7 @@ function changeLoupe(value,store=true){
  loupeMag.value=String(loupeSettings.magnification);loupeCorner.value=loupeSettings.corner;
  loupeMag.parentElement.hidden=loupeCorner.parentElement.hidden=!loupeSettings.enabled;
  loupe.dataset.corner=loupeSettings.corner;
- if(store)try{localStorage.setItem('talos-loupe',JSON.stringify(loupeSettings))}catch{}
+ if(store&&!academyMode)try{localStorage.setItem('talos-loupe',JSON.stringify(loupeSettings))}catch{}
  queueLoupe();
 }
 guidedStyle.textContent+=`
@@ -1952,7 +1963,7 @@ function setGuided(on){
  modeSwitch.textContent=on?'Advanced Mode':'Standard Mode';
  if(on&&!snapping){snapping=true;snapButton.textContent='Snap: on';draw()}
  if(on){guidedStep=!review.hidden?3:meta?(verification.decision?(hasBoundary()?2:1):5):0;document.querySelector('main').classList.remove('wide');sidebarToggle.textContent='Hide sidebar';sidebarToggle.setAttribute('aria-expanded','true')}
- try{localStorage.setItem('talos-interface',on?'standard':'advanced')}catch(e){}
+ if(!academyMode)try{localStorage.setItem('talos-interface',on?'standard':'advanced')}catch(e){}
  refreshGuided();requestAnimationFrame(resize);
 }
 function refreshGuided(){
@@ -2132,13 +2143,73 @@ function gapWorkspace(){
  route.onchange=rebuild;rebuild();d.showModal();
 }
 const guidedFinishRepeat=finish;finish=function(){const count=features.length,type=$('mode').value;guidedFinishRepeat();if(guided&&guidedStep===2&&features.length>count&&['area','line'].includes(type))mode(type)};$('finish').onclick=finish;
+let academyReport=false,academyMerged=false,academyLoop=()=>{};
+function refreshAcademy(){academyLoop()}
+if(academyMode){
+ document.body.classList.add('academy');
+ const academy=el('section','');academy.id='academy-lessons';guidedBar.before(academy);
+ el('strong','TALOS Training Academy · Practice only',academy);
+ const position=el('span','',academy);
+ const progress=el('progress','',academy);progress.max=6;progress.setAttribute('aria-label','Lessons completed');
+ const guidance=el('p','',academy);
+ const hint=el('details','',academy);el('summary','Show hint',hint);const hintText=el('p','',hint);
+ const lessonSteps=[0,5,1,2,3,4];
+ const tasks=[
+  ['Load Survey','Open the survey picker and select Load Demo Data.','Use the public practice imagery. Local files are disabled in this tab.'],
+  ['Verify Survey','Review the practice markers and record a verification decision.','Rotate and resize the target outline before Confirm & Next.'],
+  ['Define Boundary','Trace an operational outline and finish the polygon.','Click the starting vertex to close it. Use snapping near existing geometry.'],
+  ['Measure Land','Classify and measure four areas for the two practice groups.','Trace a shared edge and snap the next area to it. Leave a gap and make an overlap, inspect the warnings, then edit the vertices or use Fill gaps.'],
+  ['Review and Group','Create two compatible groups, then select and merge them.','Expand a group to add or remove individual measurements. Check the summed areas against classification coverage.'],
+  ['Generate Report','Generate a PDF report and inspect its training notice and measurement schedules.','Review grouped and individual totals and the reconciliation warnings before printing.']
+ ];
+ let lesson=0;
+ function completed(){
+  return [!!meta,!!verification.decision,hasBoundary(),
+   features.filter(f=>!boundaryKinds.has(f.kind)&&f.type==='area').length>=4,
+   academyMerged,academyReport];
+ }
+ function navigate(index){
+  if(index<0||index>=tasks.length)return;
+  lesson=index;hint.open=false;
+  goGuided(lessonSteps[index]);updateLesson();
+ }
+ const previous=btn(academy,'Previous lesson',()=>navigate(lesson-1));
+ const next=btn(academy,'Next lesson',()=>navigate(lesson+1));
+ btn(academy,'Reset training',()=>{
+  if(confirm('Reset this training tab and discard its practice progress?')){academyReset=true;location.reload()}
+ });
+ function updateLesson(){
+  const status=completed(),[title,instruction,tip]=tasks[lesson];
+  position.textContent=`Lesson ${lesson+1} of 6 · ${title} · ${status[lesson]?'Complete':'In progress'}`;
+  progress.value=status.filter(Boolean).length;
+  guidance.textContent=instruction;hintText.textContent=tip;
+  previous.disabled=lesson===0;next.disabled=lesson===5||!status[lesson];
+  stepButtons.forEach((button,i)=>button.classList.toggle('academy-target',i===lessonSteps[lesson]));
+ }
+ academyLoop=updateLesson;
+ for(const id of ['tiff','project','csv','tfw'])$(id).disabled=true;
+ folder.disabled=true;modeSwitch.hidden=true;
+ guidedStyle.textContent+=`
+.academy #academy-lessons{padding:12px 20px;background:#13243a;border-bottom:1px solid #365572}
+.academy #academy-lessons span,.academy #academy-lessons progress{margin-left:10px}
+.academy #academy-lessons p{margin:6px 0}
+.academy .academy-target{outline:2px solid #75eaff;outline-offset:-3px}
+.academy input[type=file],.academy label:has(input[type=file]),.academy button[data-action=save]{display:none!important}
+`;
+ const beforeAcademyRefresh=refreshGuided;
+ refreshGuided=function(){beforeAcademyRefresh();updateLesson()};
+}else{
+ const academyLink=el('a','Training Academy',document.querySelector('header'));
+ academyLink.href='?mode=academy';academyLink.target='_blank';academyLink.rel='noopener';
+ academyLink.style.cssText='color:#75eaff;margin-left:12px';
+}
 setGuided(guided);
 modal.addEventListener('close',()=>{if(guided&&meta&&fingerprint){guidedStep=verification.decision?(hasBoundary()?2:1):5;refreshGuided()}});
-document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.9.0 Beta — Human Acceptance Testing';
+document.querySelector('header small').textContent = 'SECURIT GROUP · AERIAL INTELLIGENCE · V0.9.1 Beta — Human Acceptance Testing';
 setSurveyDetails();
 savedState = projectState();
 schedule();
 props();
 readiness();
-modal.showModal();
+if(!academyMode)modal.showModal();
 })();
